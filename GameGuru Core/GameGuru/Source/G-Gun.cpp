@@ -28,6 +28,7 @@ int g_iCounterAttackTargetForPlayer = 0;
 // the run animation stood down for it as firing does, and the reload started once the gun has left it
 int g_iGunReloadWhileRunning = 0;
 bool g_bGunReloadWanted = false;
+bool g_bGunZoomBlend = true; // GG: the harness's SET_GUNZOOMBLEND 0 places a zoomed gun as before (a test's old leg)
 
 void gun_flashbrass_position(float* pfWorldPosX, float* pfWorldPosY, float* pfWorldPosZ, float fModX, float fModY, float fModZ);
 template<typename T> static inline T PELerp(T a, T b, float t) { return (T)(a + (b - a) * t); }
@@ -520,6 +521,7 @@ void gun_manager ( void )
 				gun_smoke ();
 			}
 			gun_soundcontrol ( );
+			extern void gun_placetrace_frame ( void ); gun_placetrace_frame ( ); // GG: the harness's GUNPLACE_TRACE
 
 			//  handle replacing of projectile for FLAK weapons and hiding it when no ammo left
 			t.flakid=g.firemodes[t.gunid][g.firemode].settings.flakindex;
@@ -1317,22 +1319,30 @@ void gun_control ( void )
 	//  gun position offset and rotation
 	if (  t.plrzoomin_f != 0.0 ) 
 	{
+		// the unzoomed placement's step back (below) eased in as the zoom runs out (full zoom at 9), so the gun meets it at the
+		// zoom's last step instead of jumping 5 units back as the zoom ends, and forward as it starts
+		float fZoomFraction = t.plrzoomin_f / 9.0f;
+		if ( fZoomFraction < 0.0f ) fZoomFraction = 0.0f;
+		if ( fZoomFraction > 1.0f ) fZoomFraction = 1.0f;
+		float fZoomStepBack = 0.0f;
+		if ( g_bGunZoomBlend ) fZoomStepBack = -5.0f * ( 1.0f - fZoomFraction );
+
 		//  place gun when in zoom mode
 		if (  g.firemodes[t.gunid][g.firemode].settings.simplezoom  !=  0 ) 
 		{
 			if (  g.firemodes[t.gunid][g.firemode].settings.simplezoommod  ==  0 ) 
 			{
-				t.tzplacement_f=g.firemodes[t.gunid][g.firemode].forward_f-(t.plrzoomin_f*5);
+				t.tzplacement_f=g.firemodes[t.gunid][g.firemode].forward_f-(t.plrzoomin_f*5)+fZoomStepBack;
 				PositionObject (  t.currentgunobj,g.firemodes[t.gunid][g.firemode].horiz_f+g.gunlagX_f+g.gunOffsetX_f,t.tadjustbasedonwobbley_f+g.firemodes[t.gunid][g.firemode].vert_f+g.gunlagY_f+g.gunOffsetY_f,t.tzplacement_f );
 			}
 			else
 			{
-				PositionObject (  t.currentgunobj,g.firemodes[t.gunid][g.firemode].horiz_f+g.gunlagX_f+g.gunOffsetX_f,t.tadjustbasedonwobbley_f+g.firemodes[t.gunid][g.firemode].vert_f+g.gunlagY_f+g.gunOffsetY_f,(g.firemodes[t.gunid][g.firemode].forward_f-(t.plrzoomin_f/g.firemodes[t.gunid][g.firemode].settings.simplezoommod)) );
+				PositionObject (  t.currentgunobj,g.firemodes[t.gunid][g.firemode].horiz_f+g.gunlagX_f+g.gunOffsetX_f,t.tadjustbasedonwobbley_f+g.firemodes[t.gunid][g.firemode].vert_f+g.gunlagY_f+g.gunOffsetY_f,(g.firemodes[t.gunid][g.firemode].forward_f-(t.plrzoomin_f/g.firemodes[t.gunid][g.firemode].settings.simplezoommod))+fZoomStepBack );
 			}
 		}
 		else
 		{
-			PositionObject (  t.currentgunobj,g.firemodes[t.gunid][g.firemode].horiz_f,t.tadjustbasedonwobbley_f+g.firemodes[t.gunid][g.firemode].vert_f,(g.firemodes[t.gunid][g.firemode].forward_f-(t.plrzoomin_f*10.0)) );
+			PositionObject (  t.currentgunobj,g.firemodes[t.gunid][g.firemode].horiz_f,t.tadjustbasedonwobbley_f+g.firemodes[t.gunid][g.firemode].vert_f,(g.firemodes[t.gunid][g.firemode].forward_f-(t.plrzoomin_f*10.0))+fZoomStepBack );
 		}
 		//  when in zoom mode, sway camera based on accuracy
 		t.plrzoomaccuracydest_f=g.firemodes[t.gunid][g.firemode].settings.zoomaccuracy/10000.0;

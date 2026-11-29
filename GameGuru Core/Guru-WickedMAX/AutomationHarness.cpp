@@ -957,6 +957,25 @@ void AutoHarness_CheckForCommand ( void )
 			lua_loopstats_text ( result, sizeof(result), false );
 		}
 	}
+	else if ( _stricmp ( cmd, "SET_GUNZOOMBLEND" ) == 0 )
+	{
+		// SET_GUNZOOMBLEND [0|1]: a zoomed gun's placement eases into the unzoomed one's step back (1) or not, as before (0)
+		extern bool g_bGunZoomBlend;
+		if ( arg && *arg ) g_bGunZoomBlend = atoi(arg) != 0;
+		_snprintf(result, sizeof(result), "OK: SET_GUNZOOMBLEND %d", g_bGunZoomBlend ? 1 : 0);
+		result[sizeof(result) - 1] = 0;
+	}
+	else if ( _stricmp ( cmd, "GUNPLACE_TRACE" ) == 0 )
+	{
+		// GUNPLACE_TRACE <frames> <file>: the first person gun traced for the next frames (gun_placetrace_frame: its mode, zoom
+		// step, placement and the view's fov), written to the file when done; alone it answers the frames still to trace
+		extern void gun_placetrace_start ( int iFrames, const char* pFile );
+		extern int gun_placetrace_left ( void );
+		int frames = 0; char file[1024] = "";
+		if ( arg && sscanf(arg, "%d %1023[^\n]", &frames, file) == 2 && frames > 0 ) gun_placetrace_start(frames, file);
+		_snprintf(result, sizeof(result), "OK: GUNPLACE_TRACE left=%d gunid=%d obj=%d", gun_placetrace_left(), t.gunid, t.currentgunobj);
+		result[sizeof(result) - 1] = 0;
+	}
 	else if ( _stricmp ( cmd, "SET_GUNSMOKENOKEY" ) == 0 )
 	{
 		// SET_GUNSMOKENOKEY [0|1]: a gunspec naming a smoke decal with no smoke key has smoke (1, the default) or none (0, as
@@ -1685,4 +1704,38 @@ void AutoHarness_CheckForCommand ( void )
 	else _snprintf ( result, sizeof(result), "ERROR: Unknown command '%s'", cmd );
 	result[sizeof(result) - 1] = 0;
 	AutoHarness_WriteResult ( result );
+}
+
+// GG: the first person gun frame by frame for the harness's GUNPLACE_TRACE (the zoom's snaps on DX11, 2026-11-29): its mode,
+// zoom, placement and the view's fov (the game's and camera 0's), called after the gun's sound each frame
+struct sGunPlaceTraceRow { int frame, gunmode, gunid; float zoom, x, y, z, fov, wfov; };
+static std::vector<sGunPlaceTraceRow> s_gunPlaceTrace;
+static int s_iGunPlaceTraceLeft = 0, s_iGunPlaceTraceFrame = 0;
+static std::string s_gunPlaceTraceFile;
+void gun_placetrace_frame ( void )
+{
+	s_iGunPlaceTraceFrame++;
+	if ( s_iGunPlaceTraceLeft <= 0 ) return;
+	sGunPlaceTraceRow row = {};
+	row.frame = s_iGunPlaceTraceFrame; row.gunmode = t.gunmode; row.gunid = t.gunid; row.zoom = t.plrzoomin_f; row.fov = g.realfov_f;
+	if ( t.currentgunobj > 0 && ObjectExist(t.currentgunobj) == 1 ) { row.x = ObjectPositionX(t.currentgunobj); row.y = ObjectPositionY(t.currentgunobj); row.z = ObjectPositionZ(t.currentgunobj); }
+	tagCameraData* pCam = (tagCameraData*)GetCameraInternalData ( 0 );
+	row.wfov = pCam ? pCam->fFOV : -1.0f;
+	s_gunPlaceTrace.push_back(row);
+	if ( --s_iGunPlaceTraceLeft > 0 ) return;
+	FILE* fp = fopen(s_gunPlaceTraceFile.c_str(), "wt");
+	if ( !fp ) return;
+	fprintf(fp, "frame\tgunmode\tgunid\tzoom\tx\ty\tz\tfov\twfov\n");
+	for ( const sGunPlaceTraceRow& r : s_gunPlaceTrace ) fprintf(fp, "%d\t%d\t%d\t%.2f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\n", r.frame, r.gunmode, r.gunid, r.zoom, r.x, r.y, r.z, r.fov, r.wfov);
+	fclose(fp);
+}
+void gun_placetrace_start ( int iFrames, const char* pFile )
+{
+	s_gunPlaceTrace.clear();
+	s_iGunPlaceTraceLeft = iFrames;
+	s_gunPlaceTraceFile = pFile ? pFile : "";
+}
+int gun_placetrace_left ( void )
+{
+	return s_iGunPlaceTraceLeft;
 }
