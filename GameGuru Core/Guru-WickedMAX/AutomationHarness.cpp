@@ -957,6 +957,29 @@ void AutoHarness_CheckForCommand ( void )
 			lua_loopstats_text ( result, sizeof(result), false );
 		}
 	}
+	else if ( _stricmp ( cmd, "SET_ANIMONESHOT" ) == 0 )
+	{
+		// SET_ANIMONESHOT [0|1]: a one-shot animation's timer held at its end (1) or run on past it as before (0: a frame
+		// of the next clip drawn before the game moves on; wiScene.cpp)
+		extern int wiScene_gg_anim_oneshotclamp ( int iSet );
+		const int on = wiScene_gg_anim_oneshotclamp ( ( arg && *arg ) ? atoi(arg) : -1 );
+		_snprintf(result, sizeof(result), "OK: SET_ANIMONESHOT %d", on);
+		result[sizeof(result) - 1] = 0;
+	}
+	else if ( _stricmp ( cmd, "SET_ANIMKEYSNAP" ) == 0 )
+	{
+		// SET_ANIMKEYSNAP [on [ratio place turn scale]]: a linear key pair moving a bone in one step takes a key (1) or blends as
+		// before (0); snaps counts the pairs snapped since the start (wiScene.cpp)
+		extern int wiScene_gg_anim_keysnap_get ( float* pRatio, float* pPlace, float* pTurn, float* pScale, unsigned* pCount );
+		extern void wiScene_gg_anim_keysnap_set ( int on, float ratio, float place, float turn, float scale, int all );
+		int on = 0; float r = 0, pl = 0, tu = 0, sc = 0;
+		const int got = ( arg && *arg ) ? sscanf(arg, "%d %f %f %f %f", &on, &r, &pl, &tu, &sc) : 0;
+		if ( got >= 1 ) wiScene_gg_anim_keysnap_set(on, r, pl, tu, sc, got >= 5 ? 1 : 0);
+		unsigned count = 0;
+		on = wiScene_gg_anim_keysnap_get(&r, &pl, &tu, &sc, &count);
+		_snprintf(result, sizeof(result), "OK: SET_ANIMKEYSNAP %d ratio=%.2f place=%.2f turn=%.1f scale=%.2f snaps=%u", on, r, pl, tu, sc, count);
+		result[sizeof(result) - 1] = 0;
+	}
 	else if ( _stricmp ( cmd, "SET_GUNZOOMBLEND" ) == 0 )
 	{
 		// SET_GUNZOOMBLEND [0|1]: a zoomed gun's placement eases into the unzoomed one's step back (1) or not, as before (0)
@@ -972,7 +995,16 @@ void AutoHarness_CheckForCommand ( void )
 		extern void gun_placetrace_start ( int iFrames, const char* pFile );
 		extern int gun_placetrace_left ( void );
 		int frames = 0; char file[1024] = "";
-		if ( arg && sscanf(arg, "%d %1023[^\n]", &frames, file) == 2 && frames > 0 ) gun_placetrace_start(frames, file);
+		if ( arg && _strnicmp(arg, "empty", 5) == 0 && t.gunid > 0 )
+		{
+			// GUNPLACE_TRACE empty: the held gun's loaded rounds and its reserve emptied, so the trigger dry fires
+			const int idx = g.weaponammoindex + g.ammooffset;
+			t.weaponammo[idx] = 0;
+			t.weaponclipammo[idx] = 0;
+			const int pool = g.firemodes[t.gunid][g.firemode].settings.poolindex;
+			if ( pool > 0 ) t.ammopool[pool].ammo = 0;
+		}
+		else if ( arg && sscanf(arg, "%d %1023[^\n]", &frames, file) == 2 && frames > 0 ) gun_placetrace_start(frames, file);
 		_snprintf(result, sizeof(result), "OK: GUNPLACE_TRACE left=%d gunid=%d obj=%d", gun_placetrace_left(), t.gunid, t.currentgunobj);
 		result[sizeof(result) - 1] = 0;
 	}
@@ -1708,7 +1740,7 @@ void AutoHarness_CheckForCommand ( void )
 
 // GG: the first person gun frame by frame for the harness's GUNPLACE_TRACE (the zoom's snaps on DX11, 2026-11-29): its mode,
 // zoom, placement and the view's fov (the game's and camera 0's), called after the gun's sound each frame
-struct sGunPlaceTraceRow { int frame, gunmode, gunid; float zoom, x, y, z, fov, wfov; };
+struct sGunPlaceTraceRow { int frame, gunmode, gunid; float zoom, x, y, z, fov, wfov; float timer, start, end, amount; int playing; };
 static std::vector<sGunPlaceTraceRow> s_gunPlaceTrace;
 static int s_iGunPlaceTraceLeft = 0, s_iGunPlaceTraceFrame = 0;
 static std::string s_gunPlaceTraceFile;
@@ -1721,12 +1753,19 @@ void gun_placetrace_frame ( void )
 	if ( t.currentgunobj > 0 && ObjectExist(t.currentgunobj) == 1 ) { row.x = ObjectPositionX(t.currentgunobj); row.y = ObjectPositionY(t.currentgunobj); row.z = ObjectPositionZ(t.currentgunobj); }
 	tagCameraData* pCam = (tagCameraData*)GetCameraInternalData ( 0 );
 	row.wfov = pCam ? pCam->fFOV : -1.0f;
+	row.timer = row.start = row.end = row.amount = -1.0f; row.playing = -1;
+	sObject* pGun = ( t.currentgunobj > 0 && ObjectExist(t.currentgunobj) == 1 ) ? GetObjectData(t.currentgunobj) : NULL;
+	if ( pGun && pGun->pAnimationSet && pGun->pAnimationSet->wickedanimentityindex )
+	{
+		const wiScene::AnimationComponent* anim = wiScene::GetScene().animations.GetComponent(pGun->pAnimationSet->wickedanimentityindex);
+		if ( anim ) { row.timer = anim->timer; row.start = anim->start; row.end = anim->end; row.amount = anim->amount; row.playing = anim->IsPlaying() ? 1 : 0; }
+	}
 	s_gunPlaceTrace.push_back(row);
 	if ( --s_iGunPlaceTraceLeft > 0 ) return;
 	FILE* fp = fopen(s_gunPlaceTraceFile.c_str(), "wt");
 	if ( !fp ) return;
-	fprintf(fp, "frame\tgunmode\tgunid\tzoom\tx\ty\tz\tfov\twfov\n");
-	for ( const sGunPlaceTraceRow& r : s_gunPlaceTrace ) fprintf(fp, "%d\t%d\t%d\t%.2f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\n", r.frame, r.gunmode, r.gunid, r.zoom, r.x, r.y, r.z, r.fov, r.wfov);
+	fprintf(fp, "frame\tgunmode\tgunid\tzoom\tx\ty\tz\tfov\twfov\tplay0\ttimer0\tstart0\tend0\tamount0\n");
+	for ( const sGunPlaceTraceRow& r : s_gunPlaceTrace ) fprintf(fp, "%d\t%d\t%d\t%.2f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\t%.3f\t%.1f\t%.1f\t%.3f\n", r.frame, r.gunmode, r.gunid, r.zoom, r.x, r.y, r.z, r.fov, r.wfov, r.playing, r.timer, r.start, r.end, r.amount);
 	fclose(fp);
 }
 void gun_placetrace_start ( int iFrames, const char* pFile )
