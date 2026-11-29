@@ -3017,6 +3017,9 @@ void mapeditorexecutable_loop(void)
 
 		bool bOldWelcomeScreen_Window = bWelcomeScreen_Window;
 
+		// disable toolbar, menu and shortcuts while importing
+		bool bImporterActive = (bImporter_Window && t.importer.importerActive == 1);
+
 		//PE: Make sure we dont place the toolbar in its own viewport.
 		ImGui::SetNextWindowPos(ImVec2(0, 0) + viewPortPos, ImGuiCond_Always);
 		ImGui::SetNextWindowSize(ImVec2(ImGui::GetMainViewport()->Size.x, toolbar_size));
@@ -3039,6 +3042,11 @@ void mapeditorexecutable_loop(void)
 		{
 			//Disable
 			ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+		}
+		if (bImporterActive)
+		{
+			ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+			ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
 		}
 
 		ImVec4 drawCol_Selection = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -3478,6 +3486,11 @@ void mapeditorexecutable_loop(void)
 		ImGui::PopStyleVar();
 		ImGui::PopStyleVar();
 
+		if (bImporterActive)
+		{
+			ImGui::PopStyleVar();
+			ImGui::PopItemFlag();
+		}
 
 		if (bOldWelcomeScreen_Window)
 		{
@@ -3495,6 +3508,11 @@ void mapeditorexecutable_loop(void)
 		{
 			//Disable
 			ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+		}
+		if (bImporterActive)
+		{
+			ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+			ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
 		}
 
 		if (ImGui::BeginMenuBar() && bExternal_Entities_Window==false && bPreferences_Window==false) // cannot have MENU when viewing XX Library
@@ -3856,6 +3874,12 @@ void mapeditorexecutable_loop(void)
 			ImGui::EndMenuBar();
 		}
 
+		if (bImporterActive)
+		{
+			ImGui::PopStyleVar();
+			ImGui::PopItemFlag();
+		}
+
 		if (bOldWelcomeScreen_Window)
 		{
 			ImGui::PopItemFlag(); //PE: Enable this tab.
@@ -3867,7 +3891,7 @@ void mapeditorexecutable_loop(void)
 		//Process systemwide shortcut keys.
 
 		ImGuiIO& io = ImGui::GetIO();
-		if (ImGui::GetTime() - lastKeyTime >= 0.125) 
+		if (ImGui::GetTime() - lastKeyTime >= 0.125 && !bImporterActive) 
 		{ 
 			//small delay between key input.
 			auto ctrl = io.KeyCtrl;
@@ -10959,7 +10983,16 @@ void mapeditorexecutable_loop(void)
 
 			int iWinFlags = 0;
 			bool bAlwaysOpen = true;
+
+			// disable left panel while importing
+			bool bLeftPanelImporterActive = (bImporter_Window && t.importer.importerActive == 1);
+
 			ImGui::Begin(TABENTITYNAME, &bAlwaysOpen, iGenralWindowsFlags | ImGuiWindowFlags_NoScrollbar); //, &bAlwaysOpen, iWinFlags);
+			if (bLeftPanelImporterActive)
+			{
+				ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+				ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+			}
 			static char cSearchEntities[1024] = "\0";
 
 			ImGui::BeginChild("##ChirlEntitiesLeftPanel", ImVec2(ImGui::GetWindowSize().x - 2.0f, fsy*2.0), false, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNavInputs); //ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysHorizontalScrollbar
@@ -12557,6 +12590,11 @@ void mapeditorexecutable_loop(void)
 				ImGui::TextCenter("elements removed from this level");
 			}
 
+			if (bLeftPanelImporterActive)
+			{
+				ImGui::PopStyleVar();
+				ImGui::PopItemFlag();
+			}
 			ImGui::End();
 
 			//#########################
@@ -12564,6 +12602,11 @@ void mapeditorexecutable_loop(void)
 			//#########################
 			
 			ImGui::Begin("Current Objects##AdditionalIconsWindow", &bAlwaysOpen, iGenralWindowsFlags | ImGuiWindowFlags_NoTitleBar);
+			if (bLeftPanelImporterActive)
+			{
+				ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+				ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+			}
 
 			static ImVec2 vBelowContentSize = { 0.0,40.0 };
 			bool bSelectionAvail = false;
@@ -13541,6 +13584,11 @@ void mapeditorexecutable_loop(void)
 			bTrashcanIconActive2 = bTrashcanIconActive;
 			bTrashcanIconActive = bTmp;
 
+			if (bLeftPanelImporterActive)
+			{
+				ImGui::PopStyleVar();
+				ImGui::PopItemFlag();
+			}
 			ImGui::End();
 
 		}
