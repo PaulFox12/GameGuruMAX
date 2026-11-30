@@ -647,6 +647,17 @@ static void Cmd_Quit ( char* result, int resultSize )
 	}
 }
 
+// GG: appends to a harness answer, stopping short of its end (SMARTOBJ_TEST's long lists)
+static void AutoHarness_Append ( char* result, int resultSize, int& n, const char* fmt, ... )
+{
+	if ( n >= resultSize - 64 ) return;
+	va_list va;
+	va_start ( va, fmt );
+	int w = _vsnprintf ( result + n, resultSize - n - 1, fmt, va );
+	va_end ( va );
+	n = w < 0 ? resultSize - 64 : n + w;
+}
+
 void AutoHarness_CheckForCommand ( void )
 {
 	if ( !s_initialized )
@@ -1719,6 +1730,160 @@ void AutoHarness_CheckForCommand ( void )
 			_snprintf ( result, sizeof(result), "OK: TEST_DELETE_UNDO e=%d was=%s script=%s | deleted bank=%d | undo bank=%d name=%s script=%s | redo bank=%d | undo again bank=%d name=%s",
 				e, old_s.Get(), script_s.Get(), bankDeleted, bankUndo1, undo1_s.Get(), script1_s.Get(), bankRedo, bankUndo2, undo2_s.Get() );
 		}
+	}
+	else if ( _stricmp ( cmd, "SMARTOBJ_TEST" ) == 0 )
+	{
+		// SMARTOBJ_TEST state | place <x> <z> <fpe under entitybank> | ungroup <group> | reload <group>: smart objects (a group
+		// saved as an .fpe) for smartobj_check.py. state: every group (index, size, ids, name); for a smart object its hidden
+		// original's elements, its copies and the live elements carrying its tag in no copy (orphans); for a copy each piece
+		// (element, place, tag, bank). place: the .fpe added to the bank and copied as the library's placement copies it
+		// (DuplicateFromListToCursor), the copy moved so its anchor stands on the ground at x, z. ungroup: the Ungroup Smart
+		// Object button on that copy. reload: the smart object of that group rebuilt as a level load and a file change rebuild
+		// it (ReloadEntityIDInSitu)
+		extern std::vector<sRubberBandType> vEntityGroupList[];
+		extern cstr sEntityGroupListName[];
+		extern int current_selected_group;
+		extern int GetGroupIndexFromName ( cstr sLookFor );
+		extern int DuplicateFromListToCursor ( std::vector<sRubberBandType> vEntityDuplicateList, bool bRandomShiftXZ, int iOriginalGroupIndexForChild, bool bAttachToCursor );
+		extern void gridedit_setsmartobjectvisibilityinrubberband ( bool bVisible );
+		extern void UnGroupSelected ( bool bRetainRubberBandList );
+		extern void ReloadEntityIDInSitu ( int entIndex );
+		extern void entity_adduniqueentity ( bool bAllowDuplicates );
+		extern void entity_updateentityobj ( void );
+		const int iMaxGroups = 100; // MAXGROUPSLISTS
+		char sub[32] = "";
+		const char* rest = "";
+		if ( arg ) { sscanf ( arg, "%31s", sub ); rest = arg + strlen ( sub ); while ( *rest == ' ' ) rest++; }
+		int n = 0;
+		result[0] = 0;
+		#define add(...) AutoHarness_Append ( result, (int)sizeof(result), n, __VA_ARGS__ )
+		auto groupOf = [&] ( int e ) { for ( int l = 0; l < iMaxGroups; l++ ) for ( auto& item : vEntityGroupList[l] ) if ( item.e == e ) return l; return -1; };
+		if ( strcmp ( AutoHarness_GetAppState(), "editor" ) != 0 ) add ( "ERROR: SMARTOBJ_TEST only works in the level editor" );
+		else if ( _stricmp ( sub, "state" ) == 0 )
+		{
+			int live = 0;
+			for ( int e = 1; e <= g.entityelementlist; e++ ) if ( t.entityelement[e].bankindex > 0 && t.entityelement[e].y > -48000.0f ) live++;
+			add ( "OK: SMARTOBJ_TEST state live=%d", live );
+			for ( int l = 0; l < iMaxGroups; l++ )
+			{
+				if ( vEntityGroupList[l].size() == 0 ) continue;
+				int id = vEntityGroupList[l][0].iGroupID, parent = vEntityGroupList[l][0].iParentGroupID;
+				const char* name = sEntityGroupListName[l].Get();
+				const char* base = strrchr ( name, '\\' );
+				add ( " | g%d n=%d id=%d parent=%d name=%s", l, (int)vEntityGroupList[l].size(), id, parent, base ? base + 1 : name );
+				if ( sEntityGroupListName[l].Len() > 0 && id > 0 )
+				{
+					int hidden = 0, copies = 0, tagged = 0, orphans = 0;
+					for ( int l2 = 0; l2 < iMaxGroups; l2++ ) if ( vEntityGroupList[l2].size() > 0 && vEntityGroupList[l2][0].iParentGroupID == id ) copies++;
+					for ( int e = 1; e <= g.entityelementlist; e++ )
+					{
+						if ( t.entityelement[e].bankindex <= 0 || t.entityelement[e].creationOfGroupID != id ) continue;
+						if ( t.entityelement[e].y <= -48000.0f ) { hidden++; continue; }
+						tagged++;
+						int gl = groupOf ( e );
+						if ( gl < 0 || vEntityGroupList[gl][0].iParentGroupID != id ) orphans++;
+					}
+					add ( " hidden=%d copies=%d tagged=%d orphans=%d", hidden, copies, tagged, orphans );
+					for ( int e = 1; e <= g.entityelementlist; e++ )
+					{
+						if ( t.entityelement[e].bankindex <= 0 || t.entityelement[e].creationOfGroupID != id || t.entityelement[e].y <= -48000.0f ) continue;
+						int gl = groupOf ( e );
+						if ( gl < 0 || vEntityGroupList[gl][0].iParentGroupID != id ) add ( " orphan[e%d %.0f,%.0f,%.0f bank=%d group=%d]", e, t.entityelement[e].x, t.entityelement[e].y, t.entityelement[e].z, t.entityelement[e].bankindex, gl );
+					}
+				}
+				else if ( parent > 0 )
+				{
+					for ( auto& item : vEntityGroupList[l] )
+					{
+						int e = item.e;
+						if ( e > 0 && e <= g.entityelementlist ) add ( " [e%d %.0f,%.0f,%.0f tag=%d bank=%d]", e, t.entityelement[e].x, t.entityelement[e].y, t.entityelement[e].z, t.entityelement[e].creationOfGroupID, t.entityelement[e].bankindex );
+					}
+				}
+			}
+		}
+		else if ( _stricmp ( sub, "place" ) == 0 )
+		{
+			float x = 0, z = 0;
+			char fpe[512] = "";
+			if ( sscanf ( rest, "%f %f %511[^\r\n]", &x, &z, fpe ) != 3 ) add ( "ERROR: SMARTOBJ_TEST place <x> <z> <fpe>" );
+			else
+			{
+				t.addentityfile_s = fpe;
+				entity_adduniqueentity ( false );
+				int entid = t.entid;
+				int master = entid > 0 ? GetGroupIndexFromName ( cstr("entitybank\\") + t.entitybank_s[entid] ) : -1;
+				if ( master < 0 ) add ( "ERROR: SMARTOBJ_TEST place no smart object group for bank %d (%s)", entid, fpe );
+				else
+				{
+					int anchor = DuplicateFromListToCursor ( vEntityGroupList[master], false, -1, false );
+					gridedit_setsmartobjectvisibilityinrubberband ( false );
+					g.entityrubberbandlist.clear();
+					int copy = anchor > 0 ? groupOf ( anchor ) : -1;
+					if ( copy < 0 ) add ( "ERROR: SMARTOBJ_TEST place no copy made (anchor %d)", anchor );
+					else
+					{
+						float gy = 0.0f;
+						GGTerrain::GGTerrain_GetHeight ( x, z, &gy, 1, 0 );
+						float dx = x - t.entityelement[anchor].x, dy = gy - t.entityelement[anchor].y, dz = z - t.entityelement[anchor].z;
+						for ( auto& item : vEntityGroupList[copy] )
+						{
+							int e = item.e;
+							t.entityelement[e].x += dx; t.entityelement[e].y += dy; t.entityelement[e].z += dz;
+							item.x = item.px = t.entityelement[e].x; item.y = item.py = t.entityelement[e].y; item.z = item.pz = t.entityelement[e].z;
+							t.tupdatee = e; entity_updateentityobj ( );
+						}
+						master = GetGroupIndexFromName ( cstr("entitybank\\") + t.entitybank_s[entid] );
+						add ( "OK: SMARTOBJ_TEST place bank=%d master=g%d copy=g%d anchor=e%d pieces=%d at %.1f,%.1f,%.1f", entid, master, copy, anchor, (int)vEntityGroupList[copy].size(), x, gy, z );
+					}
+				}
+			}
+		}
+		else if ( _stricmp ( sub, "near" ) == 0 )
+		{
+			// near <x> <z> <r>: every live element within r of x, z (tagged or not), with its group and bank file
+			float x = 0, z = 0, r = 0;
+			sscanf ( rest, "%f %f %f", &x, &z, &r );
+			int count = 0;
+			add ( "OK: SMARTOBJ_TEST near" );
+			for ( int e = 1; e <= g.entityelementlist; e++ )
+			{
+				if ( t.entityelement[e].bankindex <= 0 || t.entityelement[e].y <= -48000.0f ) continue;
+				float ddx = t.entityelement[e].x - x, ddz = t.entityelement[e].z - z;
+				if ( ddx * ddx + ddz * ddz > r * r ) continue;
+				count++;
+				add ( " | e%d %.0f,%.0f,%.0f tag=%d group=%d bank=%s", e, t.entityelement[e].x, t.entityelement[e].y, t.entityelement[e].z, t.entityelement[e].creationOfGroupID, groupOf ( e ), t.entitybank_s[t.entityelement[e].bankindex].Get() );
+			}
+			add ( " | count=%d", count );
+		}
+		else if ( _stricmp ( sub, "ungroup" ) == 0 )
+		{
+			int l = atoi ( rest );
+			if ( l < 0 || l >= iMaxGroups || vEntityGroupList[l].size() == 0 ) add ( "ERROR: SMARTOBJ_TEST ungroup no group %d", l );
+			else
+			{
+				int pieces = (int)vEntityGroupList[l].size();
+				current_selected_group = l;
+				g.entityrubberbandlist = vEntityGroupList[l];
+				gridedit_setsmartobjectvisibilityinrubberband ( true );
+				UnGroupSelected ( false );
+				add ( "OK: SMARTOBJ_TEST ungroup g%d pieces=%d", l, pieces );
+			}
+		}
+		else if ( _stricmp ( sub, "reload" ) == 0 )
+		{
+			int l = atoi ( rest );
+			int entid = 0;
+			if ( l >= 0 && l < iMaxGroups && sEntityGroupListName[l].Len() > 0 )
+				for ( int i = 1; i <= g.entidmaster && entid == 0; i++ ) if ( GetGroupIndexFromName ( cstr("entitybank\\") + t.entitybank_s[i] ) == l ) entid = i;
+			if ( entid == 0 ) add ( "ERROR: SMARTOBJ_TEST reload no smart object at group %d", l );
+			else
+			{
+				ReloadEntityIDInSitu ( entid );
+				add ( "OK: SMARTOBJ_TEST reload bank=%d", entid );
+			}
+		}
+		else add ( "ERROR: SMARTOBJ_TEST state | place <x> <z> <fpe> | ungroup <group> | reload <group>" );
+		#undef add
 	}
 	else if ( _stricmp ( cmd, "UNDO" ) == 0 || _stricmp ( cmd, "REDO" ) == 0 )
 	{
