@@ -4972,7 +4972,9 @@ void c_entity_loadelementsdata ( void )
 		{
 			if (iElementsInFile > 0)//g.entityelementlist>0 )
 			{
-				bool bFirstTimeOnlyToGrabGroupDataOops = true;
+				// elements added to a level (systemwidelua.ele, the collection items) carry the group lists of the level that
+				// was current when they were saved, never this one's, so only the level's own elements give it its groups
+				bool bFirstTimeOnlyToGrabGroupDataOops = (g_iAddEntityElementsMode == 0);
 				if (g_iAddEntityElementsMode == 0)
 				{
 					UnDim (t.entityelement);
@@ -5453,7 +5455,7 @@ void c_entity_loadelementsdata ( void )
 						//PE: Also this was leaking mem , not sure where. anyway this hack fix it. New maps will only save it under t.e == 1
 						extern int g_iUniqueGroupID;
 						t.a = c_ReadLong(1); 
-						if (t.a > 0) g_iUniqueGroupID = t.a; // strange bug that resets this t.a to zero, the writer dumped in zeros!!
+						if (t.a > 0 && (g_iAddEntityElementsMode == 0 || t.a > g_iUniqueGroupID)) g_iUniqueGroupID = t.a; // strange bug that resets this t.a to zero, the writer dumped in zeros!! (added elements may only raise it)
 						int iNumberOfGroups = 0;
 						t.a = c_ReadLong(1); iNumberOfGroups = t.a;
 						for (int gi = 0; gi < iNumberOfGroups; gi++)
@@ -5606,7 +5608,7 @@ void c_entity_loadelementsdata ( void )
 						for (int gi = 0; gi < iNumberOfGroups; gi++)
 						{
 							t.a_s = c_ReadString(1);
-							sEntityGroupListName[gi] = t.a_s;
+							if (g_iAddEntityElementsMode == 0) sEntityGroupListName[gi] = t.a_s;
 						}
 					}
 					if (t.versionnumberload >= 335)
