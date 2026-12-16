@@ -18,6 +18,7 @@ namespace Tracers { void DebugLastAdded(char* out, int osize); }
 
 namespace GGTerrain { int GGTerrain_GetHeight( float x, float z, float* outHeight, int accurateButSlow, int includeFlatAreas ); }
 namespace GGTerrain { void GGTerrain_AddEnvProbeList( float x, float y, float z, float range, float quatx, float quaty, float quatz, float quatw, float sx, float sy, float sz, float brightness ); }
+namespace GGTerrain { int GGTerrain_RayAxesFix( int set ); } // SET_TERRAINRAYAXES (GGTerrain.cpp)
 namespace GGTrees { extern int gg_tree_local_shadows, gg_tree_local_shadow_lod; extern unsigned int gg_tree_local_shadow_counts[ 3 ]; }
 extern int g_iGunSmokePuffs, g_iGunSmokeNoKeyOn; // GUNSMOKE_STATE, SET_GUNSMOKENOKEY (G-Gun.cpp, M-Gun.cpp)
 extern int g_iLuaQuietSkip; extern int g_iLuaFarRows; extern int g_iLuaWalkSplit; void lua_loopstats_text ( char* pOut, int iSize, bool bReset ); // SET_LUAQUIET, LUA_LOOP_STATS (M-LUA.cpp)
@@ -1521,6 +1522,13 @@ void AutoHarness_CheckForCommand ( void )
 			fclose ( f );
 		}
 		_snprintf ( result, sizeof(result), "OK: OBJECT_NAMES objects=%d names=%d written=%d", (int)scene.objects.GetCount(), (int)counts.size(), f ? 1 : 0 );
+	}
+	else if ( _stricmp ( cmd, "SET_TERRAINRAYAXES" ) == 0 )
+	{
+		// SET_TERRAINRAYAXES [0|1]: a terrain ray's cell corners where the height map holds them (1, the default; 0 as before:
+		// each cell met transposed, its normal mirrored across x = z)
+		_snprintf ( result, sizeof(result), "OK: SET_TERRAINRAYAXES %d", GGTerrain::GGTerrain_RayAxesFix ( ( arg && *arg ) ? atoi(arg) : -1 ) );
+		result[sizeof(result) - 1] = 0;
 	}
 	else if ( _stricmp ( cmd, "SET_PHYSSLEEPSYNC" ) == 0 )
 	{

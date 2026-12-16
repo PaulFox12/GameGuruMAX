@@ -746,6 +746,12 @@ struct TerrainVertex
 
 GGTerrainExtraParams ggterrain_extra_params; // Carefully modify this one anywhere, used in back and fourth communication
 int ggterrain_paint_clears_vegetation = 0; // GG: Paint mode takes the grass and trees away under the brush too
+// GG: a terrain ray's cell corners where the height map holds them: the next entry along a row is the next x (as the
+// physics vertices and the drawn chunks have it), not the next z. Placed the other way the ray met each cell transposed
+// across its diagonal: its normal mirrored across x = z and its height off within the cell. Harness SET_TERRAINRAYAXES
+// (0 as before)
+int ggterrain_ray_axes_fix = 1;
+int GGTerrain_RayAxesFix( int set ) { if ( set >= 0 ) ggterrain_ray_axes_fix = set; return ggterrain_ray_axes_fix; }
 GGTerrainParams ggterrain_global_params; // Modify this one anywhere
 GGTerrainRenderParams ggterrain_global_render_params; // Modify this one anywhere
 GGTerrainRenderParams2 ggterrain_global_render_params2; // Modify this one anywhere
@@ -2166,6 +2172,7 @@ public:
 		float height01 = pHeightMap[ index01 ];
 		float height10 = pHeightMap[ index10 ];
 		float height11 = pHeightMap[ index11 ];
+		if ( ggterrain_ray_axes_fix ) { height01 = pHeightMap[ index10 ]; height10 = pHeightMap[ index01 ]; } // GG: height01 at (x0, z1), height10 at (x1, z0)
 
 		float minHeight = height00;
 		float maxHeight = height00;
