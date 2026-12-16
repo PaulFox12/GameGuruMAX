@@ -11003,10 +11003,11 @@ void WickedCall_DeleteWaterSurface(uint64_t entity)
 	g_WickedCallWaterSurfaces.erase(it);
 }
 
-// GG: meshes made in code (the spline tool's pavements): an object of one mesh, a subset per material, and materials made
-// from texture files as an entity's are loaded. Each is kept, so a delete only removes what is still that object or
+// GG: meshes made in code (the spline tool's pavements): an object of one mesh per material (the renderer draws a mesh's
+// subsets as its LOD levels, so a second subset was never drawn), the first object standing for them all, and materials
+// made from texture files as an entity's are loaded. Each is kept, so a delete only removes what is still that object or
 // material (a level change may have cleared them, and their ids may have been reused)
-static std::unordered_map<uint64_t, wiECS::Entity> g_WickedCallCodeMeshes;
+static std::unordered_map<uint64_t, std::vector<std::pair<wiECS::Entity, wiECS::Entity>>> g_WickedCallCodeMeshes;
 static std::unordered_map<uint64_t, bool> g_WickedCallCodeMaterials;
 
 uint64_t WickedCall_CreateCodeMaterial(const char* pColour, const char* pNormal, const char* pSurface)
@@ -11051,35 +11052,48 @@ uint64_t WickedCall_CreateCodeMesh(const float* pPositions, const float* pNormal
 	for (uint32_t i = 0; i < subsetCount; i++) indexCount += pSubsetIndexCounts[i];
 	if (vertCount == 0 || indexCount == 0) return 0;
 	Scene& scene = wiScene::GetScene();
-	wiECS::Entity objectEntity = scene.Entity_CreateObject("ggcodemesh");
-	wiECS::Entity meshEntity = scene.Entity_CreateMesh("ggcodemesh_mesh");
-	ObjectComponent& object = *scene.objects.GetComponent(objectEntity);
-	MeshComponent& mesh = *scene.meshes.GetComponent(meshEntity);
-	object.meshID = meshEntity;
-	object.SetCastShadow(bCastShadow);
-	mesh.vertex_positions.resize(vertCount);
-	mesh.vertex_normals.resize(vertCount);
-	mesh.vertex_uvset_0.resize(vertCount);
-	for (uint32_t i = 0; i < vertCount; i++)
-	{
-		mesh.vertex_positions[i] = XMFLOAT3(pPositions[i * 3 + 0], pPositions[i * 3 + 1], pPositions[i * 3 + 2]);
-		mesh.vertex_normals[i] = XMFLOAT3(pNormals[i * 3 + 0], pNormals[i * 3 + 1], pNormals[i * 3 + 2]);
-		mesh.vertex_uvset_0[i] = XMFLOAT2(pUVs[i * 2 + 0], pUVs[i * 2 + 1]);
-	}
+	std::vector<std::pair<wiECS::Entity, wiECS::Entity>> parts;
+	std::vector<uint32_t> remap(vertCount, UINT32_MAX);
 	uint32_t offset = 0;
 	for (uint32_t i = 0; i < subsetCount; i++)
 	{
-		if (pSubsetIndexCounts[i] == 0) continue;
+		const uint32_t* pRun = pIndices + offset;
+		const uint32_t count = pSubsetIndexCounts[i];
+		offset += count;
+		if (count == 0) continue;
+		wiECS::Entity objectEntity = scene.Entity_CreateObject("ggcodemesh");
+		wiECS::Entity meshEntity = scene.Entity_CreateMesh("ggcodemesh_mesh");
+		ObjectComponent& object = *scene.objects.GetComponent(objectEntity);
+		MeshComponent& mesh = *scene.meshes.GetComponent(meshEntity);
+		object.meshID = meshEntity;
+		object.SetCastShadow(bCastShadow);
+		// this material's vertices alone, in the order its indices first use them
+		mesh.indices.resize(count);
+		for (uint32_t k = 0; k < count; k++)
+		{
+			const uint32_t v = pRun[k];
+			if (v >= vertCount) { mesh.indices[k] = 0; continue; }
+			if (remap[v] == UINT32_MAX)
+			{
+				remap[v] = (uint32_t)mesh.vertex_positions.size();
+				mesh.vertex_positions.push_back(XMFLOAT3(pPositions[v * 3 + 0], pPositions[v * 3 + 1], pPositions[v * 3 + 2]));
+				mesh.vertex_normals.push_back(XMFLOAT3(pNormals[v * 3 + 0], pNormals[v * 3 + 1], pNormals[v * 3 + 2]));
+				mesh.vertex_uvset_0.push_back(XMFLOAT2(pUVs[v * 2 + 0], pUVs[v * 2 + 1]));
+			}
+			mesh.indices[k] = remap[v];
+		}
+		for (uint32_t k = 0; k < count; k++) if (pRun[k] < vertCount) remap[pRun[k]] = UINT32_MAX;
 		mesh.subsets.push_back(MeshComponent::MeshSubset());
 		mesh.subsets.back().materialID = (wiECS::Entity)pSubsetMaterials[i];
-		mesh.subsets.back().indexOffset = offset;
-		mesh.subsets.back().indexCount = pSubsetIndexCounts[i];
-		offset += pSubsetIndexCounts[i];
+		mesh.subsets.back().indexOffset = 0;
+		mesh.subsets.back().indexCount = count;
+		mesh.CreateRenderData();
+		parts.push_back(std::make_pair(objectEntity, meshEntity));
 	}
-	mesh.indices.assign(pIndices, pIndices + indexCount);
-	mesh.CreateRenderData();
-	g_WickedCallCodeMeshes[(uint64_t)objectEntity] = meshEntity;
-	return (uint64_t)objectEntity;
+	if (parts.empty()) return 0;
+	const uint64_t handle = (uint64_t)parts[0].first;
+	g_WickedCallCodeMeshes[handle] = std::move(parts);
+	return handle;
 }
 
 void WickedCall_DeleteCodeMesh(uint64_t entity)
@@ -11087,11 +11101,14 @@ void WickedCall_DeleteCodeMesh(uint64_t entity)
 	auto it = g_WickedCallCodeMeshes.find(entity);
 	if (it == g_WickedCallCodeMeshes.end()) return;
 	Scene& scene = wiScene::GetScene();
-	ObjectComponent* pObject = scene.objects.GetComponent((wiECS::Entity)entity);
-	if (pObject && pObject->meshID == it->second)
+	for (const auto& part : it->second)
 	{
-		scene.Entity_Remove((wiECS::Entity)entity);
-		scene.Entity_Remove(it->second);
+		ObjectComponent* pObject = scene.objects.GetComponent(part.first);
+		if (pObject && pObject->meshID == part.second)
+		{
+			scene.Entity_Remove(part.first);
+			scene.Entity_Remove(part.second);
+		}
 	}
 	g_WickedCallCodeMeshes.erase(it);
 }
