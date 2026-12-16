@@ -87,11 +87,19 @@ extern int sTerrainSelectionID[32];
 #define SPLINE_KIND_RIVER 2
 #define SPLINE_KIND_FILL 3 // a point that paves the block round it: the roads' pavements carried on over it (Fill Block)
 
+// a fill's own paving (a Fill Block's, or a Paved Area's inside)
+#define SPLINE_FILLMODE_ROADS 0 // the pavements' textures carried on over it, each road's as far as the next's
+#define SPLINE_FILLMODE_FILL 1 // its own past the pavements, which keep theirs
+#define SPLINE_FILLMODE_BLOCK 2 // its own over the whole block, the pavements round it too
+#define SPLINE_FILLGRID_LONGEST 0 // the block's pavements and fill tiled as one, square to its longest side
+#define SPLINE_FILLGRID_WORLD 1 // square to the world
+#define SPLINE_FILLGRID_ANGLE 2 // turned to Grid Angle
+
 #define SPLINE_NODE_BROKEN 1 // the node's Bezier handles move apart
 #define SPLINE_NODE_HOLDHEIGHT 2 // a road is built up or cut down to the node's height (its y) there; at a junction, every road meeting there
 
 #define SPLINE_FILE_MAGIC 0x50534747 // 'GGSP'
-#define SPLINE_FILE_VERSION 26 // 2: road settings and the bake; 3: river settings; 4: the river's water; 5: Raise Low Banks; 6: See Depth; 7: rapids; 8: Bank Foam; 9: placement layers; 10: layer names, keep apart, freeze, Calm River End; 11: Follow Slope; 12: a layer's name is its entity's unless set; 13: Jitter Across; 14: the preset; 15: each segment's curve; 16: Lay Flat; 17: Wade Depth; 18: road markings; 19: At Junctions; 20: Solid on Crests; 21: bank planting; 22: pavements; 23: Kerb Offset, each segment's pavements; 24: nothing new in the file: a level saved before it bakes its paved roads again once it is loaded (the ground out to the kerb); 25: each placed entity's slot, the slots left empty (detached); 26: a road's carriageway (none: kerbs and pavements only) and a closed road's inside paved, and the Fill Block kind
+#define SPLINE_FILE_VERSION 27 // 2: road settings and the bake; 3: river settings; 4: the river's water; 5: Raise Low Banks; 6: See Depth; 7: rapids; 8: Bank Foam; 9: placement layers; 10: layer names, keep apart, freeze, Calm River End; 11: Follow Slope; 12: a layer's name is its entity's unless set; 13: Jitter Across; 14: the preset; 15: each segment's curve; 16: Lay Flat; 17: Wade Depth; 18: road markings; 19: At Junctions; 20: Solid on Crests; 21: bank planting; 22: pavements; 23: Kerb Offset, each segment's pavements; 24: nothing new in the file: a level saved before it bakes its paved roads again once it is loaded (the ground out to the kerb); 25: each placed entity's slot, the slots left empty (detached); 26: a road's carriageway (none: kerbs and pavements only) and a closed road's inside paved, and the Fill Block kind; 27: a fill's own paving (its tile, over the fill or the whole block, its grid)
 
 #define SPLINE_MAP_SIZE 4096 // the terrain's sculpt, paint and grass maps over the editable area
 #define SPLINE_UNITS_PER_M 39.37f
@@ -231,6 +239,15 @@ struct sSplineRoad
 	float paveInset = 0.0f; // the kerb this far in from the carriageway's edge (out from it if negative)
 	int carriageway = 1; // 0 none: its kerbs, pavements and layers only, nothing baked or drawn between them (a kerbed path's or a plaza's edge)
 	int paveFill = 0; // a closed road's inside paved (a Paved Area): its pavement on the inner side carried on over it
+	// a fill's own paving: a Fill Block's (its point's spline), or a Paved Area's inside
+	int fillMode = SPLINE_FILLMODE_ROADS; // SPLINE_FILLMODE_*
+	int fillGrid = SPLINE_FILLGRID_LONGEST; // SPLINE_FILLGRID_*
+	float fillAngle = 0.0f; // degrees, its rows' way from the world's x toward z (SPLINE_FILLGRID_ANGLE)
+	float fillTileSize = 39.37f; // its own tile's textures repeat this far (1 m)
+	char fillTile[260] = ""; // its own tile entity, as paveTile
+	char fillColour[260] = "";
+	char fillNormal[260] = "";
+	char fillSurface[260] = "";
 };
 // the markings' settings, all of a road's from markCentre to markCrestSight
 #define SPLINE_MARK_BYTES (offsetof( sSplineRoad, markCrestSight ) + sizeof(float) - offsetof( sSplineRoad, markCentre ))
@@ -2542,6 +2559,41 @@ static void spline_pavetextures( sSplineRoad& r, bool bSize )
 	}
 }
 
+// a fill's own textures, as a pavement's (spline_pavetextures)
+static void spline_filltextures( sSplineRoad& r, bool bSize )
+{
+	sSplineRoad tile;
+	memcpy( tile.paveTile, r.fillTile, 260 );
+	memcpy( tile.paveColour, r.fillColour, 260 );
+	memcpy( tile.paveNormal, r.fillNormal, 260 );
+	memcpy( tile.paveSurface, r.fillSurface, 260 );
+	tile.paveTileSize = r.fillTileSize;
+	spline_pavetextures( tile, bSize );
+	memcpy( r.fillTile, tile.paveTile, 260 );
+	memcpy( r.fillColour, tile.paveColour, 260 );
+	memcpy( r.fillNormal, tile.paveNormal, 260 );
+	memcpy( r.fillSurface, tile.paveSurface, 260 );
+	r.fillTileSize = tile.paveTileSize;
+}
+
+// whether a fill has its own paving to lay (a mode past the roads', and a texture)
+static bool spline_fillownpaving( const sSplineRoad& r )
+{
+	return r.fillMode != SPLINE_FILLMODE_ROADS && r.fillColour[0] != 0;
+}
+
+// a fill's own paving's settings, mixed into a hash (the pavements built again when they change)
+static uint64_t spline_fillsignature( const sSplineRoad& r, uint64_t h )
+{
+	const int fi[2] = { r.fillMode, r.fillGrid };
+	const float ff[2] = { r.fillAngle, r.fillTileSize };
+	h = spline_hashmix( h, fi, sizeof(fi) );
+	h = spline_hashmix( h, ff, sizeof(ff) );
+	h = spline_hashmix( h, r.fillColour, strlen( r.fillColour ) );
+	h = spline_hashmix( h, r.fillNormal, strlen( r.fillNormal ) );
+	return spline_hashmix( h, r.fillSurface, strlen( r.fillSurface ) );
+}
+
 // the name an entity is given when placed: its .fpe's desc
 static const char* spline_entitydesc( const char* pEntity )
 {
@@ -3556,6 +3608,9 @@ struct sSplinePaveBuilt
 	float bounds[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
 };
 static std::unordered_map<int, sSplinePaveBuilt> g_SplinePaveBuilt; // by spline id: what its pavements were last built for
+// GG: a fill's pavements and fill tiled as one pattern, on the fill's own grid (harness SET_FILLGRID; 0 as before: each
+// pavement's tiles along its kerb, the fill's square to the world, so the two met out of line at the pavement's back)
+static int g_iSplineFillGrid = 1;
 // a chunk of the pavements: its object, its triangles (x y z of each corner, for its collision) and its body while a game's
 // physics runs (ODECreateStaticTriangleMeshData, ground to the player, rays and contacts), 0 none
 struct sSplinePaveChunk
@@ -4253,9 +4308,18 @@ struct sSplineFill
 	std::vector<uint8_t> in;
 	std::vector<float> D, W, H, K, Y, dist; // per cell: the outline's distance (FLT_MAX no road near), width, surface, kerb, the top, and how far in from the pavements
 	std::vector<int> mat; // the nearest road's paint
+	std::vector<float> GX, GZ; // per cell: the way from the nearest road's centre line to it
 	float maxW = 0, maxDist = 0;
 	int cells = 0; // inside
 	float bounds[4] = { 0, 0, -1, -1 };
+	// its grid square to its longest side (spline_filllay): the tiles' way along (ax, az; across it turned a right angle
+	// toward z), and where they start (on that side's kerb, so its first row is whole, at its first corner)
+	float longAx = 1, longAz = 0, longOx = 0, longOz = 0;
+	// as built (spline_updatepavements): the grid its pavements and fill are tiled on, by its spline's settings, and its
+	// own paving (a material in the build's list, -1 none: the roads'), what it covers and its tile's size
+	float ax = 1, az = 0, ox = 0, oz = 0;
+	int material = -1, mode = SPLINE_FILLMODE_ROADS;
+	float tile = 39.37f;
 };
 static std::vector<sSplineFill> g_SplineFills;
 static uint64_t g_SplineFillsFor = 0;
@@ -4271,6 +4335,29 @@ static const sSplineFill* spline_fillat( float x, float z )
 		if ( f.in[ (size_t)iz * f.nx + ix ] ) return &f;
 	}
 	return nullptr;
+}
+
+// the fill whose block a pavement's triangle lies in (none: not a fill's), from its middle and the way into the block there
+// (the kerb outline's distance growing): a step past the pavement's back (the fill's cells leave a strip along the kerb),
+// else where it is
+static const sSplineFill* spline_fillblockat( float x, float z, float gx, float gz, float back )
+{
+	const float len = sqrtf( gx * gx + gz * gz );
+	if ( len > 0.1f )
+	{
+		const float step = std::max( 0.0f, back ) + SPLINE_FILL_STEP * 1.5f;
+		const sSplineFill* pF = spline_fillat( x + gx / len * step, z + gz / len * step );
+		if ( pF ) return pF;
+	}
+	return spline_fillat( x, z );
+}
+
+// a point's tiles on a fill's grid as built
+static inline void spline_filltiles( const sSplineFill& f, float x, float z, float tile, float* pU, float* pV )
+{
+	const float dx = x - f.ox, dz = z - f.oz;
+	*pU = (dx * f.ax + dz * f.az) / tile;
+	*pV = (dz * f.ax - dx * f.az) / tile;
 }
 
 // the top of a fill's paving at a point, between its cells
@@ -4519,6 +4606,21 @@ static uint64_t spline_buildpavechunk( int cx, int cz, const std::vector<sSpline
 					tx[j] = rect[0] + (float)(tv[j] % N) * SPLINE_PAVE_STEP;
 					tz[j] = rect[1] + (float)(tv[j] / N) * SPLINE_PAVE_STEP;
 				}
+				// the fill whose block its pavements are in: its own, or into the block from it by the way the outline's
+				// distance grows over the triangle (a plane through its corners)
+				const sSplineFill* pBlock = pFill;
+				if ( !pBlock && !g_SplineFills.empty() && std::max( std::max( Dv[0], Dv[1] ), Dv[2] ) < 1e30f )
+				{
+					const float e1x = tx[1] - tx[0], e1z = tz[1] - tz[0], e2x = tx[2] - tx[0], e2z = tz[2] - tz[0];
+					const float det = e1x * e2z - e2x * e1z;
+					if ( fabsf( det ) > 1e-3f )
+					{
+						const float d1 = Dv[1] - Dv[0], d2 = Dv[2] - Dv[0];
+						const float gx = (d1 * e2z - d2 * e1z) / det, gz = (e1x * d2 - e2x * d1) / det;
+						const float mid = (Dv[0] + Dv[1] + Dv[2]) / 3.0f;
+						pBlock = spline_fillblockat( (tx[0] + tx[1] + tx[2]) / 3.0f, (tz[0] + tz[1] + tz[2]) / 3.0f, gx, gz, maxWidth - mid );
+					}
+				}
 				for ( int ci = 0; ci < C; ci++ )
 				{
 					const sSplinePaveRoad& own = roads[ nearRoads[ci] ];
@@ -4698,10 +4800,16 @@ static uint64_t spline_buildpavechunk( int cx, int cz, const std::vector<sSpline
 							// blended they crowded into a smear
 							const sSplinePaveRoad* pOwner = stripOwner >= 0 ? &roads[ nearRoads[ stripOwner ] ] : nullptr;
 							const bool bOwnStrip = !pOwner && std::max( std::max( wOwned[0], wOwned[1] ), wOwned[2] ) >= 0.5f;
+							// in a fill's block, its own paving where it has some (its fill, or the whole block with the pavements
+							// round it), and the pavements and fill tiled as one on its grid
+							const bool bBlockPaving = pBlock && pBlock->material >= 0 && (pass == 1 || pBlock->mode == SPLINE_FILLMODE_BLOCK);
+							const bool bBlockGrid = pBlock && g_iSplineFillGrid;
+							const float tile = bBlockPaving ? pBlock->tile : own.tile;
 							float ownU[3], ownV[3], ownerU[3] = { 0, 0, 0 }, ownerV[3] = { 0, 0, 0 };
-							for ( int j = 0; j < 3; j++ ) { ownU[j] = uTri[j] / own.tile; ownV[j] = Dv[j] / own.tile; }
-							// a fill's tiles square to the world
-							if ( pass == 1 ) for ( int j = 0; j < 3; j++ ) { ownU[j] = tx[j] / own.tile; ownV[j] = tz[j] / own.tile; }
+							for ( int j = 0; j < 3; j++ ) { ownU[j] = uTri[j] / tile; ownV[j] = Dv[j] / tile; }
+							if ( bBlockGrid ) for ( int j = 0; j < 3; j++ ) spline_filltiles( *pBlock, tx[j], tz[j], tile, &ownU[j], &ownV[j] );
+							// (as before, a fill's tiles square to the world)
+							else if ( pass == 1 ) for ( int j = 0; j < 3; j++ ) { ownU[j] = tx[j] / tile; ownV[j] = tz[j] / tile; }
 							if ( pOwner || bOwnStrip )
 							{
 								const int sk = pOwner ? stripOwner : ci;
@@ -4713,6 +4821,7 @@ static uint64_t spline_buildpavechunk( int cx, int cz, const std::vector<sSpline
 								for ( int j = 0; j < 3; j++ ) uOwner[j] = SPLINE_PAVE_WALK( ownerSide ) * pKerb[ ow + tv[j] ];
 								for ( int j = 1; j < 3; j++ ) uOwner[j] = spline_pavewrap( uOwner[j], uOwner[0], sr.period[ ownerSide ] );
 								for ( int j = 0; j < 3; j++ ) { ownerU[j] = uOwner[j] / sr.tile; ownerV[j] = fd[ ow + tv[j] ] / sr.tile; }
+								if ( bBlockGrid ) for ( int j = 0; j < 3; j++ ) spline_filltiles( *pBlock, tx[j], tz[j], bBlockPaving ? pBlock->tile : sr.tile, &ownerU[j], &ownerV[j] );
 								const float* pW = pOwner ? wStrip : wOwned;
 								const float half[3] = { pW[0] - 0.5f, pW[1] - 0.5f, pW[2] - 0.5f };
 								const float notHalf[3] = { -half[0], -half[1], -half[2] };
@@ -4734,7 +4843,7 @@ static uint64_t spline_buildpavechunk( int cx, int cz, const std::vector<sSpline
 								// the piece's corners: on the pavement's top, its tiles along the kerb and out from it
 								const bool bOwnerTiles = (pOwner || bOwnStrip) && (poly[0].edge & 0x100);
 								poly[0].edge &= ~0x100;
-								const int m = bOwnerTiles && pOwner ? pOwner->material : own.material;
+								const int m = bBlockPaving ? pBlock->material : bOwnerTiles && pOwner ? pOwner->material : own.material;
 								const float* tileU = bOwnerTiles ? ownerU : ownU;
 								const float* tileV = bOwnerTiles ? ownerV : ownV;
 								const size_t count = poly.size();
@@ -4778,8 +4887,9 @@ static uint64_t spline_buildpavechunk( int cx, int cz, const std::vector<sSpline
 										fprintf( g_pSplinePaveDump, "T %d %d %d", own.si, m, side );
 										for ( int j = 0; j < 3; j++ ) fprintf( g_pSplinePaveDump, " %.2f %.2f %.4f %.4f", P[ c3[j] * 3 ], P[ c3[j] * 3 + 2 ], UV[ c3[j] * 2 ], UV[ c3[j] * 2 + 1 ] );
 										// the side by side weights at the grid triangle: its own strip's, and the strip it takes tiles from (and whose)
-										fprintf( g_pSplinePaveDump, " %.2f %.2f %d %d\n", std::max( std::max( wOwned[0], wOwned[1] ), wOwned[2] ),
-											std::max( std::max( wStrip[0], wStrip[1] ), wStrip[2] ), pOwner ? pOwner->si : -1, ownedWith );
+										// and the piece's pass (1 a fill's) and the fill whose block it is in (its spline, -1 none)
+										fprintf( g_pSplinePaveDump, " %.2f %.2f %d %d %d %d\n", std::max( std::max( wOwned[0], wOwned[1] ), wOwned[2] ),
+											std::max( std::max( wStrip[0], wStrip[1] ), wStrip[2] ), pOwner ? pOwner->si : -1, ownedWith, pass, pBlock ? pBlock->si : -1 );
 									}
 								}
 
@@ -4808,8 +4918,8 @@ static uint64_t spline_buildpavechunk( int cx, int cz, const std::vector<sSpline
 									}
 									const float a0[3] = { a[0], bottom[0], a[2] }, b0[3] = { b[0], bottom[1], b[2] };
 									const float faceN[3] = { nx, 0, nz };
-									const float uvA[2] = { S[k] / own.tile, 0 }, uvB[2] = { S[ k2 ] / own.tile, 0 };
-									const float uvA0[2] = { uvA[0], (a[1] - bottom[0]) / own.tile }, uvB0[2] = { uvB[0], (b[1] - bottom[1]) / own.tile };
+									const float uvA[2] = { S[k] / tile, 0 }, uvB[2] = { S[ k2 ] / tile, 0 };
+									const float uvA0[2] = { uvA[0], (a[1] - bottom[0]) / tile }, uvB0[2] = { uvB[0], (b[1] - bottom[1]) / tile };
 									emitTriangle( m, a, b, b0, uvA, uvB, uvB0, faceN );
 									emitTriangle( m, a, b0, a0, uvA, uvB0, uvA0, faceN );
 								}
@@ -4978,6 +5088,7 @@ static uint64_t spline_pavesignature( const sSpline& s )
 	uint64_t h = spline_markingshape( s );
 	h = spline_hashmix( h, &r.paveSides, sizeof(r.paveSides) );
 	if ( !r.carriageway || r.paveFill ) { const int cf[2] = { r.carriageway, r.paveFill }; h = spline_hashmix( h, cf, sizeof(cf) ); }
+	if ( r.paveFill ) h = spline_fillsignature( r, h );
 	if ( spline_pavesides( s ) )
 	{
 		const float f[5] = { r.paveWidth, r.paveKerb, r.paveRadius, r.paveTileSize, r.paveInset };
@@ -5076,9 +5187,9 @@ struct sSplineFillField
 
 // the kerb outline's distance at a point (FLT_MAX with no road near), and the nearest road's pavement width, the
 // pavements' surface and kerb (blended from the roads nearest, as the pavements' build blends them) and its paint
-static void spline_fillpoint( sSplineFillField& ff, float px, float pz, float* pD, float* pW, float* pH, float* pK, int* pMat )
+static void spline_fillpoint( sSplineFillField& ff, float px, float pz, float* pD, float* pW, float* pH, float* pK, int* pMat, float* pGX, float* pGZ )
 {
-	*pD = FLT_MAX; *pW = 0; *pH = 0; *pK = 0; *pMat = 0;
+	*pD = FLT_MAX; *pW = 0; *pH = 0; *pK = 0; *pMat = 0; *pGX = 0; *pGZ = 0;
 	const float size = SPLINE_PAVE_STEP * SPLINE_PAVE_CELLS;
 	const int cx = (int)floorf( px / size ), cz = (int)floorf( pz / size );
 	const int64_t key = spline_pavechunkkey( cx, cz );
@@ -5112,6 +5223,8 @@ static void spline_fillpoint( sSplineFillField& ff, float px, float pz, float* p
 	*pH = wSum > 0 ? hSum / wSum : ff.nears[ arg ].h;
 	*pK = kW > 0 ? kSum / kW : 0.0f;
 	*pMat = g_Splines[ pr.si ].road.material;
+	*pGX = ff.nears[ arg ].gx;
+	*pGZ = ff.nears[ arg ].gz;
 }
 
 // a fill's grid made: its cells' fields, the top (the pavements' surface where a cell is outside or within a step of a
@@ -5181,11 +5294,105 @@ static void spline_fillsolve( sSplineFill& f )
 	f.bounds[3] = f.z0 + (f.nz - 1) * SPLINE_FILL_STEP;
 }
 
+// a fill's grid square to its longest side: the way across its edge (each cell inside within a step of a pavement's back,
+// by the way from its nearest road, so a side counts by its length) most common to a degree, then of the kerb lines that
+// way the one with the most edge along it; the tiles start on that kerb (its first row whole) at its first corner
+static void spline_filllay( sSplineFill& f )
+{
+	f.longAx = 1; f.longAz = 0; f.longOx = 0; f.longOz = 0;
+	const size_t N = (size_t)f.nx * f.nz;
+	if ( f.GX.size() != N || f.dist.size() != N ) return;
+	float hist[180] = {};
+	std::vector<size_t> edge;
+	for ( size_t c = 0; c < N; c++ )
+	{
+		if ( !f.in[c] || f.dist[c] != 0 || f.D[c] == FLT_MAX ) continue;
+		if ( f.GX[c] * f.GX[c] + f.GZ[c] * f.GZ[c] < 0.25f ) continue;
+		const float a = fmodf( atan2f( f.GZ[c], f.GX[c] ) * 57.29578f + 360.0f, 180.0f );
+		hist[ std::min( 179, std::max( 0, (int)a ) ) ] += 1.0f;
+		edge.push_back( c );
+	}
+	if ( edge.empty() ) return;
+	int best = 0;
+	float bestW = -1.0f;
+	for ( int b = 0; b < 180; b++ )
+	{
+		float w = 0;
+		for ( int k = -3; k <= 3; k++ ) w += hist[ (b + k + 180) % 180 ];
+		if ( w > bestW ) { bestW = w; best = b; }
+	}
+	// the way across, averaged over the edge within 5 degrees of it (as doubled angles, so 179 and 1 agree)
+	double sx = 0, sz = 0;
+	std::vector<size_t> side;
+	for ( size_t c : edge )
+	{
+		const float a = atan2f( f.GZ[c], f.GX[c] ) * 57.29578f;
+		float d = fmodf( a - ((float)best + 0.5f) + 720.0f, 180.0f );
+		if ( d > 90.0f ) d -= 180.0f;
+		if ( fabsf( d ) > 5.0f ) continue;
+		const float a2 = atan2f( f.GZ[c], f.GX[c] ) * 2.0f;
+		sx += cos( a2 );
+		sz += sin( a2 );
+		side.push_back( c );
+	}
+	if ( side.empty() ) return;
+	const float across = 0.5f * (float)atan2( sz, sx );
+	float nx = cosf( across ), nz = sinf( across );
+	// each such cell's kerb point (back toward its road by the outline's distance), how far across, in 10 unit bins
+	std::unordered_map<int, float> bins;
+	std::vector<float> o( side.size() ), kx( side.size() ), kz( side.size() );
+	for ( size_t k = 0; k < side.size(); k++ )
+	{
+		const size_t c = side[k];
+		const float x = f.x0 + (float)(c % f.nx) * SPLINE_FILL_STEP, z = f.z0 + (float)(c / f.nx) * SPLINE_FILL_STEP;
+		const float gl = sqrtf( f.GX[c] * f.GX[c] + f.GZ[c] * f.GZ[c] );
+		kx[k] = x - f.GX[c] / gl * f.D[c];
+		kz[k] = z - f.GZ[c] / gl * f.D[c];
+		o[k] = kx[k] * nx + kz[k] * nz;
+		bins[ (int)floorf( o[k] / 10.0f ) ] += 1.0f;
+	}
+	int line = 0;
+	float lineW = -1.0f;
+	for ( const auto& b : bins )
+	{
+		float w = 0;
+		for ( int k = -2; k <= 2; k++ ) { auto it = bins.find( b.first + k ); if ( it != bins.end() ) w += it->second; }
+		if ( w > lineW || (w == lineW && b.first < line) ) { lineW = w; line = b.first; }
+	}
+	// that kerb's cells: where its line lies across, which way the block is from it, and its first corner along it
+	double oSum = 0, inward = 0;
+	int count = 0;
+	for ( size_t k = 0; k < side.size(); k++ )
+	{
+		if ( fabsf( o[k] - ((float)line + 0.5f) * 10.0f ) > 25.0f ) continue;
+		oSum += o[k];
+		inward += f.GX[ side[k] ] * nx + f.GZ[ side[k] ] * nz;
+		count++;
+	}
+	if ( count == 0 ) return;
+	float oLine = (float)(oSum / count);
+	if ( inward < 0 ) { nx = -nx; nz = -nz; oLine = -oLine; }
+	// along it: across turned a right angle back from z (across = along turned toward z)
+	const float ax = nz, az = -nx;
+	float uMin = FLT_MAX;
+	for ( size_t k = 0; k < side.size(); k++ )
+	{
+		const float ok = kx[k] * nx + kz[k] * nz;
+		if ( fabsf( ok - oLine ) > 25.0f ) continue;
+		uMin = std::min( uMin, kx[k] * ax + kz[k] * az );
+	}
+	f.longAx = ax;
+	f.longAz = az;
+	f.longOx = ax * uMin + nx * oLine;
+	f.longOz = az * uMin + nz * oLine;
+}
+
 // the cells of a grid not yet measured, measured (outside the fill)
 static void spline_fillgrid( sSplineFillField& ff, sSplineFill& f, const std::unordered_map<int64_t, size_t>* pDone, const std::vector<float>* pDoneFields )
 {
 	const size_t N = (size_t)f.nx * f.nz;
 	f.D.assign( N, FLT_MAX ); f.W.assign( N, 0.0f ); f.H.assign( N, 0.0f ); f.K.assign( N, 0.0f ); f.mat.assign( N, 0 );
+	f.GX.assign( N, 0.0f ); f.GZ.assign( N, 0.0f );
 	if ( f.in.size() != N ) f.in.assign( N, 0 );
 	for ( int iz = 0; iz < f.nz; iz++ )
 	{
@@ -5199,12 +5406,12 @@ static void spline_fillgrid( sSplineFillField& ff, sSplineFill& f, const std::un
 				auto it = pDone->find( ((int64_t)gx << 32) | (uint32_t)gz );
 				if ( it != pDone->end() )
 				{
-					const float* v = &(*pDoneFields)[ it->second * 5 ];
-					f.D[c] = v[0]; f.W[c] = v[1]; f.H[c] = v[2]; f.K[c] = v[3]; f.mat[c] = (int)v[4];
+					const float* v = &(*pDoneFields)[ it->second * 7 ];
+					f.D[c] = v[0]; f.W[c] = v[1]; f.H[c] = v[2]; f.K[c] = v[3]; f.mat[c] = (int)v[4]; f.GX[c] = v[5]; f.GZ[c] = v[6];
 					continue;
 				}
 			}
-			spline_fillpoint( ff, px, pz, &f.D[c], &f.W[c], &f.H[c], &f.K[c], &f.mat[c] );
+			spline_fillpoint( ff, px, pz, &f.D[c], &f.W[c], &f.H[c], &f.K[c], &f.mat[c], &f.GX[c], &f.GZ[c] );
 		}
 	}
 }
@@ -5222,12 +5429,12 @@ static void spline_fillflood( sSplineFillField& ff, sSplineFill& f, float sx, fl
 	auto visit = [&]( int x, int z )
 	{
 		if ( done.count( key( x, z ) ) ) return;
-		float D, W, H, K;
+		float D, W, H, K, GX, GZ;
 		int mat;
-		spline_fillpoint( ff, x * S, z * S, &D, &W, &H, &K, &mat );
-		done[ key( x, z ) ] = fields.size() / 5;
-		const float v[5] = { D, W, H, K, (float)mat };
-		fields.insert( fields.end(), v, v + 5 );
+		spline_fillpoint( ff, x * S, z * S, &D, &W, &H, &K, &mat, &GX, &GZ );
+		done[ key( x, z ) ] = fields.size() / 7;
+		const float v[7] = { D, W, H, K, (float)mat, GX, GZ };
+		fields.insert( fields.end(), v, v + 7 );
 		const bool bIn = D >= S * 0.75f;
 		inside.push_back( bIn ? 1 : 0 );
 		if ( bIn ) queue.push_back( { x, z } );
@@ -5306,9 +5513,11 @@ static void spline_fillregions( bool bForce )
 			const float p[2] = { s.nodes[0].x, s.nodes[0].z };
 			h = spline_hashmix( h, &s.id, sizeof(s.id) );
 			h = spline_hashmix( h, p, sizeof(p) );
+			h = spline_fillsignature( s.road, h );
 			bAny = true;
 		}
 	}
+	h = spline_hashmix( h, &g_iSplineFillGrid, sizeof(g_iSplineFillGrid) );
 	if ( !bForce && h == g_SplineFillsFor ) return;
 	g_SplineFillsFor = h;
 	g_SplineFills.clear();
@@ -5341,7 +5550,7 @@ static void spline_fillregions( bool bForce )
 			spline_fillloop( ff, f, *pLoop );
 		}
 		else continue;
-		if ( !f.bOpen && f.nx >= 2 && f.nz >= 2 ) spline_fillsolve( f );
+		if ( !f.bOpen && f.nx >= 2 && f.nz >= 2 ) { spline_fillsolve( f ); spline_filllay( f ); }
 		else f.cells = 0;
 		g_SplineFills.push_back( std::move( f ) );
 	}
@@ -5484,6 +5693,7 @@ void spline_updatepavements( void )
 			const float p[2] = { s.nodes[0].x, s.nodes[0].z };
 			total = spline_hashmix( total, &s.id, sizeof(s.id) );
 			total = spline_hashmix( total, p, sizeof(p) );
+			total = spline_fillsignature( s.road, total );
 			continue;
 		}
 		if ( s.kind != SPLINE_KIND_ROAD ) continue;
@@ -5496,6 +5706,7 @@ void spline_updatepavements( void )
 			reach = std::max( reach, s.road.paveWidth + std::max( 0.0f, s.road.paveRadius ) + std::max( 0.0f, -s.road.paveInset ) );
 		}
 	}
+	total = spline_hashmix( total, &g_iSplineFillGrid, sizeof(g_iSplineFillGrid) );
 	if ( total == g_SplinePaveApplied ) return;
 	if ( !bAnyPave )
 	{
@@ -5576,6 +5787,31 @@ void spline_updatepavements( void )
 	std::vector<sSplinePaveRoad> roads;
 	std::vector<uint64_t> materials;
 	std::unordered_map<std::string, int> materialIndex;
+	// a set of textures' place in the list, made once (the normal and surface beside the colour by name where none is
+	// kept: a road set before they were found)
+	auto materialFor = [&materials, &materialIndex]( const char* pColour, const char* pNormal, const char* pSurface )
+	{
+		const std::string key = std::string( pColour ) + "|" + pNormal + "|" + pSurface;
+		auto it = materialIndex.find( key );
+		if ( it == materialIndex.end() )
+		{
+			auto made = g_SplinePaveMaterials.find( key );
+			uint64_t material = made != g_SplinePaveMaterials.end() ? made->second : 0;
+			if ( !material )
+			{
+				sSplineRoad textures;
+				strcpy_s( textures.paveColour, 260, pColour );
+				strcpy_s( textures.paveNormal, 260, pNormal );
+				strcpy_s( textures.paveSurface, 260, pSurface );
+				spline_pavebeside( textures );
+				material = WickedCall_CreateCodeMaterial( textures.paveColour, textures.paveNormal, textures.paveSurface );
+				g_SplinePaveMaterials[ key ] = material;
+			}
+			it = materialIndex.emplace( key, (int)materials.size() ).first;
+			materials.push_back( material );
+		}
+		return it->second;
+	};
 	for ( int si = 0; si < (int)g_Splines.size() && !chunkList.empty(); si++ )
 	{
 		const sSpline& s = g_Splines[ si ];
@@ -5586,29 +5822,29 @@ void spline_updatepavements( void )
 		sSplinePaveRoad pr;
 		spline_paveroad( si, pr );
 		if ( pr.x.size() < 2 ) continue;
-		if ( pr.sides )
-		{
-			const sSplineRoad& r = s.road;
-			const std::string key = std::string( r.paveColour ) + "|" + r.paveNormal + "|" + r.paveSurface;
-			auto it = materialIndex.find( key );
-			if ( it == materialIndex.end() )
-			{
-				auto made = g_SplinePaveMaterials.find( key );
-				uint64_t material = made != g_SplinePaveMaterials.end() ? made->second : 0;
-				if ( !material )
-				{
-					// the normal and surface beside the colour by name where none is kept (a road set before they were found)
-					sSplineRoad textures = r;
-					spline_pavebeside( textures );
-					material = WickedCall_CreateCodeMaterial( textures.paveColour, textures.paveNormal, textures.paveSurface );
-					g_SplinePaveMaterials[ key ] = material;
-				}
-				it = materialIndex.emplace( key, (int)materials.size() ).first;
-				materials.push_back( material );
-			}
-			pr.material = it->second;
-		}
+		if ( pr.sides ) pr.material = materialFor( s.road.paveColour, s.road.paveNormal, s.road.paveSurface );
 		roads.push_back( std::move( pr ) );
+	}
+	// each fill's grid by its spline's settings, and its own paving
+	for ( sSplineFill& f : g_SplineFills )
+	{
+		f.material = -1;
+		f.mode = SPLINE_FILLMODE_ROADS;
+		f.ax = f.longAx; f.az = f.longAz; f.ox = f.longOx; f.oz = f.longOz;
+		if ( f.si < 0 || f.si >= (int)g_Splines.size() || f.cells == 0 ) continue;
+		const sSplineRoad& r = g_Splines[ f.si ].road;
+		if ( r.fillGrid == SPLINE_FILLGRID_WORLD ) { f.ax = 1; f.az = 0; f.ox = 0; f.oz = 0; }
+		else if ( r.fillGrid == SPLINE_FILLGRID_ANGLE )
+		{
+			f.ax = cosf( r.fillAngle * 0.01745329f );
+			f.az = sinf( r.fillAngle * 0.01745329f );
+		}
+		if ( spline_fillownpaving( r ) )
+		{
+			f.material = materialFor( r.fillColour, r.fillNormal, r.fillSurface );
+			f.mode = r.fillMode;
+			f.tile = std::max( 1.0f, r.fillTileSize );
+		}
 	}
 	std::vector<char> meets;
 	spline_pavemeets( roads, meets );
@@ -8339,6 +8575,160 @@ static int spline_updatepresetusers( const sSpline& s, const char* pName, bool b
 	return updated;
 }
 
+// a pavement's or a fill's own tile: its entity's textures, picked from the object library or a file, or a texture of its
+// own (its colour image, the normal and surface beside it by name), and how far they repeat; true when changed
+static bool spline_rowtile( sSplineRoad& r, bool bFill )
+{
+	char* pTile = bFill ? r.fillTile : r.paveTile;
+	char* pColour = bFill ? r.fillColour : r.paveColour;
+	const char* pNormal = bFill ? r.fillNormal : r.paveNormal;
+	float* pSize = bFill ? &r.fillTileSize : &r.paveTileSize;
+	const char* pId = bFill ? "fill" : "pave";
+	char id[ 64 ];
+	bool bChanged = false;
+	spline_row( "Tile" );
+	sprintf_s( id, 64, "##spline%stile", pId );
+	bool bTile = ImGui::InputText( id, pTile, 260, ImGuiInputTextFlags_EnterReturnsTrue );
+	sprintf_s( id, 64, "##spline%slibrarypick", pId );
+	const ImGuiID pickID = ImGui::GetID( id );
+	if ( iSelectedLibraryStingReturnID == (int)pickID )
+	{
+		memset( pTile, 0, 260 );
+		strcpy_s( pTile, 260, sSelectedLibrarySting.Get() );
+		iSelectedLibraryStingReturnID = -1;
+		sSelectedLibrarySting = "";
+		g_bLibraryPickEntity = false;
+		bTile = true;
+	}
+	ImGui::SetCursorPosX( fRowFieldX );
+	const float half = (fRowRight - fRowFieldX) * 0.5f - 2.0f;
+	sprintf_s( id, 64, "Library...##spline%slibrary", pId );
+	if ( ImGui::StyleButton( id, ImVec2( half, 0 ) ) )
+	{
+		bExternal_Entities_Window = true;
+		iDisplayLibraryType = 0;
+		iDisplayLibrarySubType = 0;
+		iLibraryStingReturnToID = (int)pickID;
+		g_bLibraryPickEntity = true;
+	}
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Pick the tile in the object library: its textures pave it, its size is the Tile Size" );
+	ImGui::SameLine();
+	sprintf_s( id, 64, "File...##spline%schoose", pId );
+	if ( ImGui::StyleButton( id, ImVec2( half, 0 ) ) )
+	{
+		char pStart[ MAX_PATH ] = "entitybank\\";
+		GG_GetRealPath( pStart, 0 );
+		char pFull[ MAX_PATH ];
+		if ( !_fullpath( pFull, pStart, MAX_PATH ) ) strcpy_s( pFull, MAX_PATH, pStart );
+		cstr tOldDir = GetDir();
+		const char* pChosen = noc_file_dialog_open( NOC_FILE_DIALOG_OPEN, "Entity\0*.fpe\0", pFull, NULL, true, "Choose a Tile" );
+		SetDir( tOldDir.Get() );
+		if ( pChosen )
+		{
+			char pLower[ MAX_PATH ];
+			strcpy_s( pLower, MAX_PATH, pChosen );
+			_strlwr_s( pLower, MAX_PATH );
+			const char* pBank = strstr( pLower, "entitybank\\" );
+			if ( pBank )
+			{
+				memset( pTile, 0, 260 );
+				strcpy_s( pTile, 260, pChosen + (pBank - pLower) + strlen( "entitybank\\" ) );
+				bTile = true;
+			}
+		}
+	}
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Choose the tile's entity file (.fpe) in the entity bank" );
+	// or a texture of its own: its colour image, the normal and surface beside it by name
+	ImGui::SetCursorPosX( fRowFieldX );
+	sprintf_s( id, 64, "Texture...##spline%stexture", pId );
+	if ( ImGui::StyleButton( id, ImVec2( fRowRight - fRowFieldX, 0 ) ) )
+	{
+		char pStart[ MAX_PATH ] = "imagebank\\";
+		GG_GetRealPath( pStart, 0 );
+		char pFull[ MAX_PATH ];
+		if ( !_fullpath( pFull, pStart, MAX_PATH ) ) strcpy_s( pFull, MAX_PATH, pStart );
+		cstr tOldDir = GetDir();
+		const char* pChosen = noc_file_dialog_open( NOC_FILE_DIALOG_OPEN, "Image\0*.dds;*.png;*.jpg;*.tga;*.bmp\0", pFull, NULL, true, "Choose a Pavement Texture (its colour)" );
+		SetDir( tOldDir.Get() );
+		if ( pChosen )
+		{
+			// named from the Files folder (the install's or the writable one), as an entity's textures are
+			char pLower[ MAX_PATH ];
+			strcpy_s( pLower, MAX_PATH, pChosen );
+			_strlwr_s( pLower, MAX_PATH );
+			const char* pFiles = strstr( pLower, "\\files\\" );
+			g_bPaveTextureOutside = pFiles == nullptr;
+			if ( pFiles )
+			{
+				memset( pTile, 0, 260 );
+				memset( pColour, 0, 260 );
+				strcpy_s( pColour, 260, pChosen + (pFiles - pLower) + strlen( "\\files\\" ) );
+				if ( bFill ) spline_filltextures( r, false ); else spline_pavetextures( r, false );
+				bChanged = true;
+			}
+		}
+	}
+	// one picked outside a Files folder isn't used (a game finds its files from there)
+	if ( g_bPaveTextureOutside )
+	{
+		ImGui::SetCursorPosX( fRowFieldX );
+		ImGui::PushTextWrapPos( fRowRight );
+		ImGui::TextColored( ImVec4( 1.0f, 0.6f, 0.2f, 1.0f ), "%s", "That image isn't in a Files folder: copy it (and its _normal and _surface) into Files\\texturebank or Files\\imagebank first." );
+		ImGui::PopTextWrapPos();
+	}
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Pave it with a texture of your own, not a tile entity: choose its colour image (in a Files folder);\nits normal and surface are found beside it by name (_normal, _surface). Set the Tile Size to how far it repeats." );
+	if ( bTile )
+	{
+		if ( bFill ) spline_filltextures( r, true ); else spline_pavetextures( r, true );
+		bChanged = true;
+	}
+	const char* pFound = strrchr( pColour, '\\' );
+	ImGui::SetCursorPosX( fRowFieldX );
+	if ( pColour[0] ) ImGui::TextDisabled( "%s%s", pFound ? pFound + 1 : pColour, pNormal[0] ? " (and its normal)" : "" );
+	else ImGui::TextDisabled( "%s", pTile[0] ? "No textures found on the tile" : bFill ? "No tile or texture: the roads' paving" : "No tile or texture: plain grey" );
+	sprintf_s( id, 64, "##spline%stilesize", pId );
+	bChanged |= spline_rowmetres( "Tile Size", id, pSize, 0.1f, 4.0f, "%.2f m" );
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", bFill ? "Its tile's textures repeat this far (set from the tile's size when picked)" : "The tile's textures repeat this far, along the kerb and out from it (set from the tile's size when picked)" );
+	return bChanged;
+}
+
+// a fill's own paving (a Fill Block's, or a Paved Area's inside): what it covers, its tile, and the grid its block's
+// pavements and fill are tiled on as one; true when changed
+static bool spline_rowfillpaving( sSpline& s, int si )
+{
+	sSplineRoad& r = s.road;
+	bool bChanged = false;
+	const char* modes[] = { "The Roads'", "Fill Only", "Whole Block" };
+	spline_row( "Paving" );
+	bChanged |= ImGui::Combo( "##splinefillmode", &r.fillMode, modes, 3 );
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "The Roads': each road's pavement carried on over it, as far as the next road's.\nFill Only: its own tile past the pavements, which keep theirs.\nWhole Block: its own tile over the pavements round it too, kerb to kerb." );
+	if ( r.fillMode != SPLINE_FILLMODE_ROADS ) bChanged |= spline_rowtile( r, true );
+	const char* grids[] = { "Longest Side", "Square to World", "Angle" };
+	spline_row( "Grid" );
+	bChanged |= ImGui::Combo( "##splinefillgrid", &r.fillGrid, grids, 3 );
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Its pavements and fill are tiled as one pattern, so their rows meet in line.\nLongest Side: the rows run along its longest side, a whole row at its kerb.\nSquare to World: along the world's axes.\nAngle: turned to Grid Angle." );
+	const sSplineFill* pFill = nullptr;
+	for ( const sSplineFill& f : g_SplineFills ) if ( f.si == si && f.cells > 0 ) pFill = &f;
+	const float longest = pFill ? fmodf( atan2f( pFill->longAz, pFill->longAx ) * 57.29578f + 360.0f, 180.0f ) : 0.0f;
+	if ( r.fillGrid == SPLINE_FILLGRID_ANGLE )
+	{
+		spline_row( "Grid Angle" );
+		bChanged |= ImGui::SliderFloat( "##splinefillangle", &r.fillAngle, 0.0f, 180.0f, "%.1f deg" );
+		if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "The rows' way, in degrees from the world's x toward z" );
+		if ( pFill )
+		{
+			ImGui::SetCursorPosX( fRowFieldX );
+			ImGui::TextDisabled( "Its longest side: %.1f deg", longest );
+		}
+	}
+	else if ( r.fillGrid == SPLINE_FILLGRID_LONGEST && pFill )
+	{
+		ImGui::SetCursorPosX( fRowFieldX );
+		ImGui::TextDisabled( "Rows at %.1f deg", longest );
+	}
+	return bChanged;
+}
+
 // the Preset row (a road's or a river's), and Save as Preset
 static void spline_rowpreset( sSpline& s )
 {
@@ -9219,6 +9609,7 @@ void spline_imgui_panel( float w )
 					else if ( !pFill ) ImGui::TextWrapped( "%s", "Not made yet (a moment after the roads settle)." );
 					else if ( pFill->bOpen || pFill->cells == 0 ) ImGui::TextWrapped( "%s", "Its point is on a road, or the roads round it don't close a block: nothing is filled." );
 					else ImGui::TextWrapped( "Fills %.0f m by %.0f m (%d cells); it follows the roads round it.", (pFill->bounds[2] - pFill->bounds[0]) / SPLINE_UNITS_PER_M, (pFill->bounds[3] - pFill->bounds[1]) / SPLINE_UNITS_PER_M, pFill->cells );
+					if ( spline_rowfillpaving( s, g_iSplineSelected ) ) spline_modified();
 				}
 				if ( s.kind == SPLINE_KIND_ROAD || s.kind == SPLINE_KIND_RIVER ) spline_rowpreset( s );
 			}
@@ -9315,6 +9706,7 @@ void spline_imgui_panel( float w )
 						spline_row( "Fill Inside" );
 						if ( ImGui::Checkbox( "##splinepavefill", &bFill ) ) { r.paveFill = bFill ? 1 : 0; bChanged = true; }
 						if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Pave the whole inside of the loop: its pavement on the inner side carried on to the middle (a Paved Area)" );
+						if ( r.paveFill ) bChanged |= spline_rowfillpaving( s, g_iSplineSelected );
 					}
 					if ( r.paveSides || spline_pavesides( s ) )
 					{
@@ -9325,104 +9717,7 @@ void spline_imgui_panel( float w )
 						bChanged |= spline_rowmetres( "Kerb Height", "##splinepavekerb", &r.paveKerb, 0.0f, 0.4f, "%.2f m" );
 						bChanged |= spline_rowmetres( "Corner Radius", "##splinepaveradius", &r.paveRadius, 0.0f, 20.0f );
 						if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Where another road joins or crosses it, the kerb turns the corner on this radius" );
-						// the tile: its entity's textures, picked from the object library or a file
-						spline_row( "Tile" );
-						bool bTile = ImGui::InputText( "##splinepavetile", r.paveTile, 260, ImGuiInputTextFlags_EnterReturnsTrue );
-						const ImGuiID pickID = ImGui::GetID( "##splinepavelibrarypick" );
-						if ( iSelectedLibraryStingReturnID == (int)pickID )
-						{
-							memset( r.paveTile, 0, sizeof(r.paveTile) );
-							strcpy_s( r.paveTile, 260, sSelectedLibrarySting.Get() );
-							iSelectedLibraryStingReturnID = -1;
-							sSelectedLibrarySting = "";
-							g_bLibraryPickEntity = false;
-							bTile = true;
-						}
-						ImGui::SetCursorPosX( fRowFieldX );
-						const float half = (fRowRight - fRowFieldX) * 0.5f - 2.0f;
-						if ( ImGui::StyleButton( "Library...##splinepavelibrary", ImVec2( half, 0 ) ) )
-						{
-							bExternal_Entities_Window = true;
-							iDisplayLibraryType = 0;
-							iDisplayLibrarySubType = 0;
-							iLibraryStingReturnToID = (int)pickID;
-							g_bLibraryPickEntity = true;
-						}
-						if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Pick the tile in the object library: its textures pave it, its size is the Tile Size" );
-						ImGui::SameLine();
-						if ( ImGui::StyleButton( "File...##splinepavechoose", ImVec2( half, 0 ) ) )
-						{
-							char pStart[ MAX_PATH ] = "entitybank\\";
-							GG_GetRealPath( pStart, 0 );
-							char pFull[ MAX_PATH ];
-							if ( !_fullpath( pFull, pStart, MAX_PATH ) ) strcpy_s( pFull, MAX_PATH, pStart );
-							cstr tOldDir = GetDir();
-							const char* pChosen = noc_file_dialog_open( NOC_FILE_DIALOG_OPEN, "Entity\0*.fpe\0", pFull, NULL, true, "Choose a Tile" );
-							SetDir( tOldDir.Get() );
-							if ( pChosen )
-							{
-								char pLower[ MAX_PATH ];
-								strcpy_s( pLower, MAX_PATH, pChosen );
-								_strlwr_s( pLower, MAX_PATH );
-								const char* pBank = strstr( pLower, "entitybank\\" );
-								if ( pBank )
-								{
-									memset( r.paveTile, 0, sizeof(r.paveTile) );
-									strcpy_s( r.paveTile, 260, pChosen + (pBank - pLower) + strlen( "entitybank\\" ) );
-									bTile = true;
-								}
-							}
-						}
-						if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Choose the tile's entity file (.fpe) in the entity bank" );
-						// or a texture of its own: its colour image, the normal and surface beside it by name
-						ImGui::SetCursorPosX( fRowFieldX );
-						if ( ImGui::StyleButton( "Texture...##splinepavetexture", ImVec2( fRowRight - fRowFieldX, 0 ) ) )
-						{
-							char pStart[ MAX_PATH ] = "imagebank\\";
-							GG_GetRealPath( pStart, 0 );
-							char pFull[ MAX_PATH ];
-							if ( !_fullpath( pFull, pStart, MAX_PATH ) ) strcpy_s( pFull, MAX_PATH, pStart );
-							cstr tOldDir = GetDir();
-							const char* pChosen = noc_file_dialog_open( NOC_FILE_DIALOG_OPEN, "Image\0*.dds;*.png;*.jpg;*.tga;*.bmp\0", pFull, NULL, true, "Choose a Pavement Texture (its colour)" );
-							SetDir( tOldDir.Get() );
-							if ( pChosen )
-							{
-								// named from the Files folder (the install's or the writable one), as an entity's textures are
-								char pLower[ MAX_PATH ];
-								strcpy_s( pLower, MAX_PATH, pChosen );
-								_strlwr_s( pLower, MAX_PATH );
-								const char* pFiles = strstr( pLower, "\\files\\" );
-								g_bPaveTextureOutside = pFiles == nullptr;
-								if ( pFiles )
-								{
-									memset( r.paveTile, 0, sizeof(r.paveTile) );
-									memset( r.paveColour, 0, sizeof(r.paveColour) );
-									strcpy_s( r.paveColour, 260, pChosen + (pFiles - pLower) + strlen( "\\files\\" ) );
-									spline_pavetextures( r, false );
-									bChanged = true;
-								}
-							}
-						}
-						// one picked outside a Files folder isn't used (a game finds its files from there)
-						if ( g_bPaveTextureOutside )
-						{
-							ImGui::SetCursorPosX( fRowFieldX );
-							ImGui::PushTextWrapPos( fRowRight );
-							ImGui::TextColored( ImVec4( 1.0f, 0.6f, 0.2f, 1.0f ), "%s", "That image isn't in a Files folder: copy it (and its _normal and _surface) into Files\\texturebank or Files\\imagebank first." );
-							ImGui::PopTextWrapPos();
-						}
-						if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Pave it with a texture of your own, not a tile entity: choose its colour image (in a Files folder);\nits normal and surface are found beside it by name (_normal, _surface). Set the Tile Size to how far it repeats." );
-						if ( bTile )
-						{
-							spline_pavetextures( r, true );
-							bChanged = true;
-						}
-						const char* pFound = strrchr( r.paveColour, '\\' );
-						ImGui::SetCursorPosX( fRowFieldX );
-						if ( r.paveColour[0] ) ImGui::TextDisabled( "%s%s", pFound ? pFound + 1 : r.paveColour, r.paveNormal[0] ? " (and its normal)" : "" );
-						else ImGui::TextDisabled( "%s", r.paveTile[0] ? "No textures found on the tile" : "No tile or texture: plain grey" );
-						bChanged |= spline_rowmetres( "Tile Size", "##splinepavetilesize", &r.paveTileSize, 0.1f, 4.0f, "%.2f m" );
-						if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "The tile's textures repeat this far, along the kerb and out from it (set from the tile's size when picked)" );
+						bChanged |= spline_rowtile( r, false );
 					}
 				}
 				if ( bChanged ) spline_modified();
@@ -9797,6 +10092,18 @@ void spline_savedata( void )
 		// version 26: the carriageway (none: kerbs and pavements only), a closed road's inside paved
 		put( &r.carriageway, sizeof(r.carriageway) );
 		put( &r.paveFill, sizeof(r.paveFill) );
+		// version 27: a fill's own paving (a Fill Block's, or a Paved Area's inside), for those only
+		if ( s.kind == SPLINE_KIND_FILL || r.paveFill )
+		{
+			const int32_t fi[2] = { r.fillMode, r.fillGrid };
+			const float ff[2] = { r.fillAngle, r.fillTileSize };
+			put( fi, sizeof(fi) );
+			put( ff, sizeof(ff) );
+			put( r.fillTile, 260 );
+			put( r.fillColour, 260 );
+			put( r.fillNormal, 260 );
+			put( r.fillSurface, 260 );
+		}
 		const uint32_t bytes = (uint32_t)record.size();
 		fwrite( &bytes, sizeof(bytes), 1, fp );
 		if ( bytes ) fwrite( record.data(), bytes, 1, fp );
@@ -10040,11 +10347,25 @@ static bool spline_readfile( const char* pPath, std::vector<sSpline>& out, uint3
 							}
 						}
 						if ( version >= 26 && get( &s.road.carriageway, sizeof(s.road.carriageway) ) ) get( &s.road.paveFill, sizeof(s.road.paveFill) );
-						if ( version < 26 && s.preset[0] && s.presetSignature == spline_presetsignature( s, version < 17 ? offsetof( sSplineRiver, wadeDepth ) : version < 21 ? offsetof( sSplineRiver, plantGrass ) : sizeof(sSplineRiver), version < 16 ? offsetof( sSplineLayer, layFlat ) : sizeof(sSplineLayer), version < 18 ? offsetof( sSplineRoad, markCentre ) : version < 19 ? offsetof( sSplineRoad, markJunctions ) : version < 20 ? offsetof( sSplineRoad, markCrestSight ) : version < 22 ? offsetof( sSplineRoad, paveSides ) : version < 23 ? offsetof( sSplineRoad, paveInset ) : offsetof( sSplineRoad, carriageway ) ) )
+						if ( version >= 27 && (s.kind == SPLINE_KIND_FILL || s.road.paveFill) )
+						{
+							sSplineRoad& fr = s.road;
+							int32_t fi[2] = { 0, 0 };
+							float ff[2] = { 0, 0 };
+							if ( get( fi, sizeof(fi) ) && get( ff, sizeof(ff) ) && get( fr.fillTile, 260 ) && get( fr.fillColour, 260 ) && get( fr.fillNormal, 260 ) && get( fr.fillSurface, 260 ) )
+							{
+								fr.fillMode = std::min( (int)SPLINE_FILLMODE_BLOCK, std::max( 0, (int)fi[0] ) );
+								fr.fillGrid = std::min( (int)SPLINE_FILLGRID_ANGLE, std::max( 0, (int)fi[1] ) );
+								fr.fillAngle = ff[0] == ff[0] ? ff[0] : 0.0f;
+								fr.fillTileSize = ff[1] >= 1.0f ? ff[1] : 39.37f;
+								fr.fillTile[ 259 ] = fr.fillColour[ 259 ] = fr.fillNormal[ 259 ] = fr.fillSurface[ 259 ] = 0;
+							}
+						}
+						if ( version < 27 && s.preset[0] && s.presetSignature == spline_presetsignature( s, version < 17 ? offsetof( sSplineRiver, wadeDepth ) : version < 21 ? offsetof( sSplineRiver, plantGrass ) : sizeof(sSplineRiver), version < 16 ? offsetof( sSplineLayer, layFlat ) : sizeof(sSplineLayer), version < 18 ? offsetof( sSplineRoad, markCentre ) : version < 19 ? offsetof( sSplineRoad, markJunctions ) : version < 20 ? offsetof( sSplineRoad, markCrestSight ) : version < 22 ? offsetof( sSplineRoad, paveSides ) : version < 23 ? offsetof( sSplineRoad, paveInset ) : version < 26 ? offsetof( sSplineRoad, carriageway ) : offsetof( sSplineRoad, fillMode ) ) )
 						{
 							// still as its preset set it, by the settings that file had: so too by today's (Lay Flat, Wade
-							// Depth, the road's markings, lines at junctions, Solid on Crests, bank planting and pavements
-							// added since), so it doesn't show as edited
+							// Depth, the road's markings, lines at junctions, Solid on Crests, bank planting, pavements and
+							// a fill's own paving added since), so it doesn't show as edited
 							s.presetSignature = spline_presetsignature( s );
 						}
 						if ( version < 12 )
@@ -10607,25 +10928,74 @@ bool spline_harness( const char* pCmd, const char* pArg, char* pResult, int resu
 		sprintf_s( pResult, resultSize, "OK: SPLINE_SETROAD %d %s %g (carriageway=%d fill=%d sides=%d closed=%d)", id, key, value, r.carriageway, r.paveFill, spline_pavesides( *pS ), pS->closed );
 		return true;
 	}
+	if ( _stricmp( pCmd, "SPLINE_SETFILL" ) == 0 )
+	{
+		// SPLINE_SETFILL id key value: a fill's own paving (a Fill Block's, or a Paved Area's inside): mode 0-2 (the roads',
+		// fill only, whole block), grid 0-2 (longest side, square to the world, angle), angle degrees, tilesize units,
+		// texture <colour file under Files>, tile <.fpe under the entity bank>; built on the next editor frames
+		int id = 0;
+		char key[ 32 ] = "", value[ 260 ] = "";
+		if ( !pArg || sscanf_s( pArg, "%d %31s %259[^\n]", &id, key, (unsigned)sizeof(key), value, (unsigned)sizeof(value) ) != 3 ) { sprintf_s( pResult, resultSize, "FAIL: SPLINE_SETFILL id key value" ); return true; }
+		sSpline* pS = nullptr;
+		for ( sSpline& s : g_Splines ) if ( s.id == id ) pS = &s;
+		if ( !pS ) { sprintf_s( pResult, resultSize, "FAIL: SPLINE_SETFILL no spline %d", id ); return true; }
+		sSplineRoad& r = pS->road;
+		if ( _stricmp( key, "mode" ) == 0 ) r.fillMode = std::min( (int)SPLINE_FILLMODE_BLOCK, std::max( 0, atoi( value ) ) );
+		else if ( _stricmp( key, "grid" ) == 0 ) r.fillGrid = std::min( (int)SPLINE_FILLGRID_ANGLE, std::max( 0, atoi( value ) ) );
+		else if ( _stricmp( key, "angle" ) == 0 ) r.fillAngle = (float)atof( value );
+		else if ( _stricmp( key, "tilesize" ) == 0 ) r.fillTileSize = std::max( 1.0f, (float)atof( value ) );
+		else if ( _stricmp( key, "texture" ) == 0 )
+		{
+			memset( r.fillTile, 0, sizeof(r.fillTile) );
+			memset( r.fillColour, 0, sizeof(r.fillColour) );
+			strcpy_s( r.fillColour, 260, value );
+			spline_filltextures( r, false );
+		}
+		else if ( _stricmp( key, "tile" ) == 0 )
+		{
+			memset( r.fillTile, 0, sizeof(r.fillTile) );
+			strcpy_s( r.fillTile, 260, value );
+			spline_filltextures( r, true );
+		}
+		else { sprintf_s( pResult, resultSize, "FAIL: SPLINE_SETFILL key %s", key ); return true; }
+		spline_modified();
+		sprintf_s( pResult, resultSize, "OK: SPLINE_SETFILL %d %s (mode=%d grid=%d angle=%.1f tile=%.2f colour=%s normal=%s surface=%s)", id, key, r.fillMode, r.fillGrid, r.fillAngle, r.fillTileSize,
+			r.fillColour, r.fillNormal[0] ? "yes" : "no", r.fillSurface[0] ? "yes" : "no" );
+		return true;
+	}
+	if ( _stricmp( pCmd, "SPLINE_FILLGRID" ) == 0 )
+	{
+		// SPLINE_FILLGRID [0|1]: a fill's pavements and fill tiled as one on its grid (1, the default), or as before (0: each
+		// pavement along its kerb, the fill square to the world)
+		if ( pArg && *pArg ) g_iSplineFillGrid = atoi( pArg ) ? 1 : 0;
+		sprintf_s( pResult, resultSize, "OK: SPLINE_FILLGRID %d", g_iSplineFillGrid );
+		return true;
+	}
 	if ( _stricmp( pCmd, "SPLINE_FILLS" ) == 0 )
 	{
-		// SPLINE_FILLS [x z]: every fill (its spline, open or not, cells, area, how far in, its top's range) and the pavement
-		// chunks built; with a point, the fill there and its top
+		// SPLINE_FILLS [x z | id n]: every fill (its spline, open or not, cells, area, how far in, its top's range) and the
+		// pavement chunks built; with a point, the fill there and its top; with an id, that spline's fill alone
 		spline_fillregions( false );
 		int n = sprintf_s( pResult, resultSize, "OK: SPLINE_FILLS fills=%d chunks=%d", (int)g_SplineFills.size(), (int)g_SplinePaveChunks.size() );
 		float px = 0, pz = 0;
-		if ( pArg && sscanf_s( pArg, "%f %f", &px, &pz ) == 2 )
+		int only = -1;
+		if ( pArg && sscanf_s( pArg, "id %d", &only ) == 1 ) {}
+		else if ( pArg && sscanf_s( pArg, "%f %f", &px, &pz ) == 2 )
 		{
 			const sSplineFill* pF = spline_fillat( px, pz );
 			n += sprintf_s( pResult + n, resultSize - n, " | at (%.0f %.0f): %s top=%.1f", px, pz, pF ? g_Splines[ pF->si ].name : "none", pF ? spline_fillheight( *pF, px, pz ) : 0.0f );
 		}
 		for ( const sSplineFill& f : g_SplineFills )
 		{
-			if ( n > resultSize - 200 ) break;
+			if ( only >= 0 && g_Splines[ f.si ].id != only ) continue;
+			if ( n > resultSize - 500 ) break;
 			float lo = FLT_MAX, hi = -FLT_MAX;
 			for ( size_t c = 0; c < f.in.size() && c < f.Y.size(); c++ ) if ( f.in[c] ) { lo = std::min( lo, f.Y[c] ); hi = std::max( hi, f.Y[c] ); }
 			n += sprintf_s( pResult + n, resultSize - n, " | %d %s kind=%d open=%d cells=%d area=%.0f,%.0f,%.0f,%.0f in=%.0f top=%.1f..%.1f", f.si, g_Splines[ f.si ].name, g_Splines[ f.si ].kind,
 				f.bOpen ? 1 : 0, f.cells, f.bounds[0], f.bounds[1], f.bounds[2], f.bounds[3], f.maxDist, lo, hi );
+			// its grid as built (the rows' way in degrees, where they start), the longest side's, and its own paving
+			n += sprintf_s( pResult + n, resultSize - n, " id=%d grid=%.4f,%.4f,%.2f,%.2f long=%.4f,%.4f,%.2f,%.2f paving=%d mode=%d tile=%.3f", g_Splines[ f.si ].id, f.ax, f.az, f.ox, f.oz,
+				f.longAx, f.longAz, f.longOx, f.longOz, f.material, f.mode, f.tile );
 		}
 		return true;
 	}
