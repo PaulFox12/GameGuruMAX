@@ -16152,6 +16152,8 @@ void editor_previewmapormultiplayer_afterloopcode ( int iUseVRTest )
 	// and the camera's field of view: SetPlayerFOV and the zoom setting write only t.visuals, Tab Tab's slider writes both
 	t.visuals.CameraFOV_f = t.gamevisuals.CameraFOV_f;
 	t.visuals.CameraFOVZoomed_f = t.gamevisuals.CameraFOVZoomed_f;
+	extern float g_fLastKnownFOVin;
+	g_fLastKnownFOVin = -1; // or the next test game's SetPlayerFOV skips the same value
 
 	// and the test game's quality: Low and Medium scale shadows, LOD, apparent size and culling into t.visuals only
 	quality_restorelevelvisuals ( );
