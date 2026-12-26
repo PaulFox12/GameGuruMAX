@@ -9416,10 +9416,9 @@ static bool entity_updatevegetationarea(int e, int obj)
 	float angRad = atan2(a, b);
 	float angDeg = GGToDegree(angRad);
 	if (angDeg < 0) angDeg += 360;
-	float fOffsetX = GetObjectCollisionCenterX(iObj) * (ObjectScaleX(iObj) / 100.0f);
-	float fOffsetZ = GetObjectCollisionCenterZ(iObj) * (ObjectScaleZ(iObj) / 100.0f);
-	float x = t.entityelement[e].x + (fOffsetX * cos(angRad)) + (fOffsetZ * sin(angRad));
-	float z = t.entityelement[e].z + (fOffsetZ * cos(angRad)) - (fOffsetX * sin(angRad));
+	// the collision centre comes turned with the object already (UpdateColCenter), as the auto flatten pad takes it
+	float x = t.entityelement[e].x + (GetObjectCollisionCenterX(iObj) * (ObjectScaleX(iObj) / 100.0f));
+	float z = t.entityelement[e].z + (GetObjectCollisionCenterZ(iObj) * (ObjectScaleZ(iObj) / 100.0f));
 	float sx = ObjectSizeX(iObj, 1) * 1.05f;
 	float sz = ObjectSizeZ(iObj, 1) * 1.05f;
 
