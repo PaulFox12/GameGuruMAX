@@ -663,12 +663,52 @@ static void spline_join( int si, int ni, int sj, int nj )
 	spline_movenode( sj, nj, b.x, b.y, b.z );
 }
 
-// a node at t on the segment; a Bezier segment is split so its shape stays
+// a smooth segment made a Bezier one with the handles it has: the same curve, whatever nodes come beside it
+static void spline_freezesegment( sSpline& s, int seg )
+{
+	if ( seg < 0 || seg >= spline_segments( s ) || spline_segcurve( s, seg ) != SPLINE_CURVE_SMOOTH ) return;
+	float c[8];
+	spline_controls( s, seg, c );
+	sSplineNode& a = s.nodes[ seg ];
+	sSplineNode& b = s.nodes[ spline_wrap( s, seg + 1 ) ];
+	a.outX = c[2] - c[0]; a.outZ = c[3] - c[1];
+	b.inX = c[4] - c[6]; b.inZ = c[5] - c[7];
+	a.segCurve = SPLINE_CURVE_BEZIER;
+}
+
+// true where a segment and the nodes either side of it lie on one line
+static bool spline_straightat( const sSpline& s, int seg )
+{
+	const int n = (int)s.nodes.size();
+	const bool bWrap = s.closed && n > 2;
+	const sSplineNode& a = s.nodes[ seg ];
+	const sSplineNode& b = s.nodes[ spline_wrap( s, seg + 1 ) ];
+	const float dx = b.x - a.x, dz = b.z - a.z;
+	const float len = sqrtf( dx * dx + dz * dz );
+	if ( len < 0.001f ) return false;
+	for ( int k = -1; k <= 2; k += 3 )
+	{
+		if ( !bWrap && (seg + k < 0 || seg + k >= n) ) continue;
+		const sSplineNode& p = s.nodes[ spline_wrap( s, seg + k ) ];
+		if ( fabsf( (p.x - a.x) * dz - (p.z - a.z) * dx ) / len > 0.05f ) return false;
+	}
+	return true;
+}
+
+// a node at t on the segment, the spline's shape kept: a smooth segment's handles come from the nodes beside it, so the
+// segment and the smooth ones either side are made Bezier first (not on a straight stretch, where none would move), and
+// a Bezier segment is split
 static int spline_insertnode( int si, int seg, float t )
 {
 	sSpline& s = g_Splines[ si ];
 	const int n = (int)s.nodes.size();
 	const int ib = spline_wrap( s, seg + 1 );
+	if ( !spline_straightat( s, seg ) )
+	{
+		spline_freezesegment( s, spline_wrap( s, seg - 1 ) );
+		spline_freezesegment( s, seg );
+		spline_freezesegment( s, ib );
+	}
 	float c[8];
 	spline_controls( s, seg, c );
 	sSplineNode node;
@@ -10893,6 +10933,24 @@ bool spline_harness( const char* pCmd, const char* pArg, char* pResult, int resu
 		g_SplineForceBake.insert( fill.id );
 		spline_modified();
 		sprintf_s( pResult, resultSize, "OK: SPLINE_ADDFILL spline %d id %d", si, fill.id );
+		return true;
+	}
+	if ( _stricmp( pCmd, "SPLINE_INSERT" ) == 0 )
+	{
+		// SPLINE_INSERT si segment t: a point put into a spline at t (0-1) of a segment, as Shift+click on its line does, and baked
+		// again on the next editor frame; t 0: nothing put in, its id, points and curve only. For the tests
+		int si = -1, seg = -1, ni = -1;
+		float t = 0;
+		if ( pArg ) sscanf_s( pArg, "%d %d %f", &si, &seg, &t );
+		if ( si < 0 || si >= (int)g_Splines.size() || seg < 0 || seg >= (int)g_Splines[ si ].nodes.size() || !(t >= 0 && t < 1) ) { sprintf_s( pResult, resultSize, "FAIL: SPLINE_INSERT si segment t" ); return true; }
+		if ( t > 0 )
+		{
+			ni = spline_insertnode( si, seg, t );
+			g_SplineForceBake.insert( g_Splines[ si ].id );
+			spline_modified();
+		}
+		const sSpline& s = g_Splines[ si ];
+		sprintf_s( pResult, resultSize, "OK: SPLINE_INSERT id=%d node=%d nodes=%d curve=%d closed=%d", s.id, ni, (int)s.nodes.size(), s.curve, s.closed );
 		return true;
 	}
 	if ( _stricmp( pCmd, "SPLINE_SETROAD" ) == 0 )
