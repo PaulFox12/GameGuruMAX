@@ -9064,7 +9064,7 @@ static inline bool GGTerrain_SculptKept( const uint32_t* pKeep, int x, int z )
 // GG: the Sculpt panel's Fine Detail (#294): the brush works on the fine layer (GGTerrainDetail.h), a point every 25 cm. Off
 // each time the editor starts; bSculptDetailOffered 0 leaves its tick box out
 bool g_bSculptDetail = false;
-bool g_bSculptDetailOffered = false;
+bool g_bSculptDetailOffered = true;
 static bool g_bDetailStroke = false;
 static float GGTerrain_WithoutDetail( float x, float z ) { return GGTerrainChunk::CalculateHeightWithoutDetail( x, z, 1 ); }
 static bool GGTerrain_DetailKept( float x, float z )
