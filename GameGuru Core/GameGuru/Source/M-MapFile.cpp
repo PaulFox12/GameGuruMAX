@@ -303,6 +303,7 @@ void mapfile_saveproject_fpm ( void )
 	AddFileToBlock (  1, "map.ent" );
 	AddFileToBlock (  1, "map.way" );
 	if ( FileExist("map.spl") == 1 ) AddFileToBlock ( 1, "map.spl" );
+	if ( FileExist("detail.hgt") == 1 ) AddFileToBlock ( 1, "detail.hgt" ); // GG: the fine sculpted ground (GGTerrainDetail.h)
 	// darkai obstacle data (container zero)
 	AddFileToBlock (  1, "map.obs" );
 	// terrain files
@@ -950,6 +951,7 @@ void mapfile_loadproject_fpm ( void )
 		if ( FileExist("header.dat") == 1 ) DeleteAFile ( "header.dat" );
 		if ( FileExist("playerconfig.dat") == 1 ) DeleteAFile ( "playerconfig.dat" );
 		if ( FileExist("map.spl") == 1 ) DeleteAFile ( "map.spl" );
+		if ( FileExist("detail.hgt") == 1 ) DeleteAFile ( "detail.hgt" );
 		if ( FileExist("watermask.dds") == 1 ) DeleteAFile ( "watermask.dds" );
 		if ( FileExist("watermask.png") == 1 ) DeleteAFile ( "watermask.png" );
 		if ( FileExist("vegmask.png") == 1) DeleteAFile( "vegmask.png"); //PE: If we switch from a new fpm to a old only with .dds, old need to be removed.

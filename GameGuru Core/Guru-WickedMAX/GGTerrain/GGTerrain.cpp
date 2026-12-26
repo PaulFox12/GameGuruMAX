@@ -35,6 +35,11 @@ extern void timestampactivity (int i, char* desc_s);
 using namespace GGThread;
 #include "GGTerrain.h"
 #include "GGTerrainPageSettings.h"
+#include "GGTerrainDetail.h"
+
+// GG: the fine sculpted layer over the 2 m sculpt map (#294, GGTerrainDetail.h)
+static GGTerrainDetail ggterrain_detail;
+extern int g_iDelayActualObjectAdjustmentSculptCount;
 #include "JSONElement.h"
 
 #include "DirectXTex.h"
@@ -1508,7 +1513,14 @@ public:
 		return height + ggterrain_local_params.offset_y;
 	}
 	
+	// GG: the ground with the fine sculpted layer on it (GGTerrainDetail.h): origHeight and enableUserHeightmap 0 are without it
 	static float CalculateHeightWithHeightmap( float fX, float fZ, int enableUserHeightmap=1, float* origHeight=0 )
+	{
+		const float height = CalculateHeightWithoutDetail( fX, fZ, enableUserHeightmap, origHeight );
+		return enableUserHeightmap && ggterrain_detail.Count() > 0 ? height + ggterrain_detail.At( fX, fZ ) : height;
+	}
+
+	static float CalculateHeightWithoutDetail( float fX, float fZ, int enableUserHeightmap=1, float* origHeight=0 )
 	{
 		uint16_t* pMainHeightmap = ggterrain_local_params.pHeightmapMain;
 		if ( !pMainHeightmap ) return CalculateHeight( fX, fZ, enableUserHeightmap, origHeight );
@@ -9049,10 +9061,136 @@ static inline bool GGTerrain_SculptKept( const uint32_t* pKeep, int x, int z )
 	return (pKeep[ i >> 5 ] & (1u << (i & 31))) != 0;
 }
 
+// GG: the Sculpt panel's Fine Detail (#294): the brush works on the fine layer (GGTerrainDetail.h), a point every 25 cm. Off
+// each time the editor starts; bSculptDetailOffered 0 leaves its tick box out
+bool g_bSculptDetail = false;
+bool g_bSculptDetailOffered = false;
+static bool g_bDetailStroke = false;
+static float GGTerrain_WithoutDetail( float x, float z ) { return GGTerrainChunk::CalculateHeightWithoutDetail( x, z, 1 ); }
+static bool GGTerrain_DetailKept( float x, float z )
+{
+	const uint32_t* pKeep = pfnSculptKeep ? pfnSculptKeep() : 0;
+	if ( !pKeep ) return false;
+	// any of the four map points round it
+	const int ix = (int) floorf( ( x / ggterrain_local_render_params2.editable_size * 0.5f + 0.5f ) * GGTERRAIN_HEIGHTMAP_EDIT_SIZE );
+	const int iz = (int) floorf( ( z / ggterrain_local_render_params2.editable_size * 0.5f + 0.5f ) * GGTERRAIN_HEIGHTMAP_EDIT_SIZE );
+	if ( ix < 0 || iz < 0 || ix > GGTERRAIN_HEIGHTMAP_EDIT_SIZE-2 || iz > GGTERRAIN_HEIGHTMAP_EDIT_SIZE-2 ) return true;
+	return GGTerrain_SculptKept( pKeep, ix, iz ) || GGTerrain_SculptKept( pKeep, ix+1, iz ) || GGTerrain_SculptKept( pKeep, ix, iz+1 ) || GGTerrain_SculptKept( pKeep, ix+1, iz+1 );
+}
+
+// the brush on the fine layer (mode a GGDETAIL_ one, amount as GGTerrainDetail::Brush takes it), the ground there made again
+bool GGTerrain_DetailBrush( int mode, float x, float z, float radius, float amount, float level )
+{
+	if ( ggterrain_local_render_params2.editable_size <= 0 ) return false;
+	if ( !ggterrain_detail.Brush( mode, x, z, radius, amount, level, GGTerrain_WithoutDetail, GGTerrain_DetailKept ) ) return false;
+	GGTerrain_InvalidateRegion( x - radius, z - radius, x + radius, z + radius, GGTERRAIN_INVALIDATE_ALL );
+	return true;
+}
+float GGTerrain_DetailAt( float x, float z ) { return ggterrain_detail.At( x, z ); }
+GGTerrainDetail& GGTerrain_GetDetail() { return ggterrain_detail; }
+float GGTerrain_CalculateHeightWithoutDetail( float x, float z ) { return GGTerrain_WithoutDetail( x, z ); }
+
+bool GGTerrain_DetailStroke() { return g_bDetailStroke; }
+// the layer's points in a box put level with the 2 m ground: a road laid there
+void GGTerrain_DetailTakeOff( float minX, float minZ, float maxX, float maxZ )
+{
+	if ( ggterrain_detail.Count() == 0 ) return;
+	for ( int iz = (int) ceilf( minZ / GGDETAIL_STEP ); iz * GGDETAIL_STEP <= maxZ; iz++ )
+		for ( int ix = (int) ceilf( minX / GGDETAIL_STEP ); ix * GGDETAIL_STEP <= maxX; ix++ )
+			if ( ggterrain_detail.Point( ix, iz ) != 0 ) ggterrain_detail.Set( ix, iz, 0 );
+}
+void GGTerrain_DetailStrokeStart() { if ( !g_bDetailStroke ) { g_bDetailStroke = true; ggterrain_detail.BeginRecord(); } }
+
+// the stroke done: a step on the editor's undo list, the tiles as they were before it
+struct GGTerrainDetailEvent { std::vector<GGDetailTile> tiles; };
+void GGTerrain_DetailStrokeEnd()
+{
+	if ( !g_bDetailStroke ) return;
+	g_bDetailStroke = false;
+	GGTerrainDetailEvent* pEvent = new GGTerrainDetailEvent;
+	pEvent->tiles = ggterrain_detail.EndRecord();
+	if ( pEvent->tiles.empty() ) { delete pEvent; return; }
+	// an object moved with the ground is undone with the stroke that moved it
+	::g_iDelayActualObjectAdjustmentSculptCount++;
+	undosys_clearredostack();
+	undosys_addevent( eUndoSys_Spline, eUndoSys_Terrain_SculptDetail, pEvent );
+}
+// undo or redo: the tiles kept put back and what stood there kept in the same step, which goes on the other list
+void GGTerrain_DetailUndoRedo( void* pEventData )
+{
+	GGTerrainDetailEvent* pEvent = (GGTerrainDetailEvent*) pEventData;
+	if ( !pEvent ) return;
+	ggterrain_detail.Swap( pEvent->tiles );
+	undosys_addevent( eUndoSys_Spline, eUndoSys_Terrain_SculptDetail, pEvent );
+	float minX = 1e9f, minZ = 1e9f, maxX = -1e9f, maxZ = -1e9f;
+	for ( const GGDetailTile& tile : pEvent->tiles )
+	{
+		minX = (std::min)( minX, tile.tx * GGDETAIL_SIZE ); maxX = (std::max)( maxX, (tile.tx + 1) * GGDETAIL_SIZE );
+		minZ = (std::min)( minZ, tile.tz * GGDETAIL_SIZE ); maxZ = (std::max)( maxZ, (tile.tz + 1) * GGDETAIL_SIZE );
+	}
+	if ( minX < maxX ) GGTerrain_InvalidateRegion( minX - GGDETAIL_STEP, minZ - GGDETAIL_STEP, maxX, maxZ, GGTERRAIN_INVALIDATE_ALL );
+}
+void GGTerrain_DetailUndoDelete( void* pEventData ) { delete (GGTerrainDetailEvent*) pEventData; }
+
+// the level's file (detail.hgt beside map.spl), there only when something is sculpted in the fine layer
+void GGTerrain_DetailClear() { g_bDetailStroke = false; ggterrain_detail.Clear(); }
+int GGTerrain_DetailTiles() { return ggterrain_detail.Count(); }
+int GGTerrain_DetailSave( const char* pPath )
+{
+	const std::vector<uint8_t> data = ggterrain_detail.Write();
+	if ( data.empty() ) return 0;
+	FILE* fp = NULL;
+	if ( fopen_s( &fp, pPath, "wb" ) != 0 || !fp ) return -1;
+	const size_t written = fwrite( data.data(), 1, data.size(), fp );
+	fclose( fp );
+	return written == data.size() ? ggterrain_detail.Count() : -1;
+}
+int GGTerrain_DetailLoad( const char* pPath )
+{
+	ggterrain_detail.Clear();
+	FILE* fp = NULL;
+	if ( fopen_s( &fp, pPath, "rb" ) != 0 || !fp ) return 0;
+	std::vector<uint8_t> data;
+	fseek( fp, 0, SEEK_END );
+	const long bytes = ftell( fp );
+	fseek( fp, 0, SEEK_SET );
+	if ( bytes > 0 ) { data.resize( bytes ); data.resize( fread( data.data(), 1, bytes, fp ) ); }
+	fclose( fp );
+	const bool bRead = !data.empty() && ggterrain_detail.Read( data.data(), data.size() );
+	char pLog[ 128 ];
+	sprintf_s( pLog, 128, "Fine sculpted ground: %s, %d tiles", bRead ? "read" : "not read", ggterrain_detail.Count() );
+	timestampactivity( 0, pLog );
+	return bRead ? ggterrain_detail.Count() : -1;
+}
+
+static bool GGTerrain_SculptDetail( float x, float z )
+{
+	if ( !g_bSculptDetail ) return false;
+	int mode = 0;
+	const float dt = (std::min)( 0.1f, ImGui::GetIO().DeltaTime ), speed = ggterrain_extra_params.sculpt_speed;
+	float amount = (std::min)( 1.0f, speed * 0.3f * dt ), level = ggterrain_internal_params.sculpt_pick_y;
+	switch ( ggterrain_extra_params.sculpt_mode )
+	{
+		case GGTERRAIN_SCULPT_RAISE: mode = GGDETAIL_RAISE; amount = speed * 2.0f * dt; break;
+		case GGTERRAIN_SCULPT_LOWER: mode = GGDETAIL_LOWER; amount = speed * 2.0f * dt; break;
+		case GGTERRAIN_SCULPT_LEVEL: mode = GGDETAIL_LEVEL; break;
+		case GGTERRAIN_SCULPT_WRITE: mode = GGDETAIL_LEVEL; level = ggterrain_extra_params.sculpt_chosen_height; break;
+		case GGTERRAIN_SCULPT_BLEND: mode = GGDETAIL_SMOOTH; break;
+		case GGTERRAIN_SCULPT_RANDOM: mode = GGDETAIL_NOISE; amount = speed * 1.0f * dt; break;
+		case GGTERRAIN_SCULPT_RESTORE: mode = GGDETAIL_CLEAR; break;
+		default: return false; // Ramp and Pick Height as they are
+	}
+	if ( !ggterrain_internal_params.mouseLeftState ) return true;
+	GGTerrain_DetailStrokeStart();
+	GGTerrain_DetailBrush( mode, x, z, ggterrain_local_render_params2.brushSize, amount, level );
+	return true;
+}
+
 void GGTerrain_Update_Sculpting( float pickX, float pickY, float pickZ )
 {
 #ifdef GGTERRAIN_ENABLE_SCULPTING
 	if ( ggterrain_extra_params.sculpt_mode == GGTERRAIN_SCULPT_NONE ) return;
+	if ( GGTerrain_SculptDetail( pickX, pickZ ) ) return; // GG: the fine layer's brush
 
 	float fX = pickX / ggterrain_local_render_params2.editable_size;
 	fX = fX * 0.5f + 0.5f;
@@ -9212,6 +9350,7 @@ void GGTerrain_Update_Sculpting( float pickX, float pickY, float pickZ )
 
 								float realHeight = 0;
 								GGTerrain_GetHeight( realX, realZ, &realHeight );
+								realHeight -= ggterrain_detail.At( realX, realZ ); // GG: the 2 m map's own height
 								realHeight -= ggterrain_local_params.offset_y;
 								if ( realHeight < 0 ) realHeight /= ggterrain_local_params.minHeight;
 								else realHeight /= ggterrain_local_params.height;
@@ -9490,6 +9629,7 @@ void GGTerrain_Update_Sculpting( float pickX, float pickY, float pickZ )
 									{
 										float realHeight = 0;
 										GGTerrain_GetHeight( realX, realZ, &realHeight );
+										realHeight -= ggterrain_detail.At( realX, realZ ); // GG: the 2 m map's own height
 										realHeight -= ggterrain_local_params.offset_y;
 										if ( realHeight < 0 ) realHeight /= ggterrain_local_params.minHeight;
 										else realHeight /= ggterrain_local_params.height;
@@ -9523,6 +9663,7 @@ void GGTerrain_Update_Sculpting( float pickX, float pickY, float pickZ )
 									{
 										float realHeight = 0;
 										GGTerrain_GetHeight( realX, realZ, &realHeight );
+										realHeight -= ggterrain_detail.At( realX, realZ ); // GG: the 2 m map's own height
 										realHeight -= ggterrain_local_params.offset_y;
 										if ( realHeight < 0 ) realHeight /= ggterrain_local_params.minHeight;
 										else realHeight /= ggterrain_local_params.height;
@@ -9555,6 +9696,7 @@ void GGTerrain_Update_Sculpting( float pickX, float pickY, float pickZ )
 									{
 										float realHeight = 0;
 										GGTerrain_GetHeight( realX, realZ, &realHeight );
+										realHeight -= ggterrain_detail.At( realX, realZ ); // GG: the 2 m map's own height
 										realHeight -= ggterrain_local_params.offset_y;
 										if ( realHeight < 0 ) realHeight /= ggterrain_local_params.minHeight;
 										else realHeight /= ggterrain_local_params.height;
@@ -9608,6 +9750,7 @@ void GGTerrain_Update_Sculpting( float pickX, float pickY, float pickZ )
 									{
 										float realHeight = 0;
 										GGTerrain_GetHeight( realX, realZ, &realHeight );
+										realHeight -= ggterrain_detail.At( realX, realZ ); // GG: the 2 m map's own height
 										realHeight -= ggterrain_local_params.offset_y;
 										if ( realHeight < 0 ) realHeight /= ggterrain_local_params.minHeight;
 										else realHeight /= ggterrain_local_params.height;
@@ -9641,6 +9784,7 @@ void GGTerrain_Update_Sculpting( float pickX, float pickY, float pickZ )
 									{
 										float realHeight = 0;
 										GGTerrain_GetHeight( realX, realZ, &realHeight );
+										realHeight -= ggterrain_detail.At( realX, realZ ); // GG: the 2 m map's own height
 										realHeight -= ggterrain_local_params.offset_y;
 										if ( realHeight < 0 ) realHeight /= ggterrain_local_params.minHeight;
 										else realHeight /= ggterrain_local_params.height;
@@ -10832,6 +10976,7 @@ void GGTerrain_Update( float playerX, float playerY, float playerZ, wiGraphics::
 	GGTerrain_DrawPages( cmd );
 
 	#ifdef GGTERRAIN_UNDOREDO
+	if (!ggterrain_internal_params.mouseLeftState) GGTerrain_DetailStrokeEnd();
 	if (ggterrain_internal_params.mouseLeftReleased && g_iCalculatingChangeBounds)
 	{
 		// Create an undo item here.
@@ -10975,6 +11120,7 @@ uint64_t GGTerrain_GetHeightFingerprintRect( float minX, float minZ, float maxX,
 
 	uint64_t h = 0xcbf29ce484222325ULL;
 	GGTerrain_FingerprintEdits( h, x0, x1, GGTERRAIN_HEIGHTMAP_EDIT_SIZE-1 - z1, GGTERRAIN_HEIGHTMAP_EDIT_SIZE-1 - z0 );
+	ggterrain_detail.Fingerprint( h, minX, minZ, maxX, maxZ );
 	return h ? h : 1;
 }
 
@@ -10982,6 +11128,7 @@ uint64_t GGTerrain_GetHeightFingerprint()
 {
 	uint64_t h = GGTerrain_GetHeightFingerprintGlobal();
 	GGTerrain_FingerprintEdits( h, 0, GGTERRAIN_HEIGHTMAP_EDIT_SIZE-1, 0, GGTERRAIN_HEIGHTMAP_EDIT_SIZE-1 );
+	ggterrain_detail.Fingerprint( h, -1e9f, -1e9f, 1e9f, 1e9f );
 	return h ? h : 1;
 }
 

@@ -711,12 +711,6 @@ static int spline_insertnode( int si, int seg, float t )
 		spline_freezesegment( s, seg );
 		spline_freezesegment( s, ib );
 	}
-	if ( !spline_straightat( s, seg ) )
-	{
-		spline_freezesegment( s, spline_wrap( s, seg - 1 ) );
-		spline_freezesegment( s, seg );
-		spline_freezesegment( s, ib );
-	}
 	float c[8];
 	spline_controls( s, seg, c );
 	sSplineNode node;
@@ -1270,6 +1264,7 @@ static void spline_bakeshape( sSpline& sp, const std::vector<sRoadSample>& c, co
 			pT[ hIndex ] = 1;
 			b.flags |= SPLINE_TEXEL_CARRIAGEWAY | SPLINE_TEXEL_HEIGHT;
 			core.push_back( key );
+			GGTerrain::GGTerrain_DetailTakeOff( wx - texel * 0.5f, wz - texel * 0.5f, wx + texel * 0.5f, wz + texel * 0.5f );
 		}
 		else if ( bPad )
 		{
@@ -1277,11 +1272,13 @@ static void spline_bakeshape( sSpline& sp, const std::vector<sRoadSample>& c, co
 			pT[ hIndex ] = 1;
 			b.flags |= SPLINE_TEXEL_CARRIAGEWAY | SPLINE_TEXEL_HEIGHT;
 			core.push_back( key );
+			GGTerrain::GGTerrain_DetailTakeOff( wx - texel * 0.5f, wz - texel * 0.5f, wx + texel * 0.5f, wz + texel * 0.5f );
 		}
 		else if ( f.d <= halfW + f.pad + shape.edge && !bProtected && shape.edge > 0 )
 		{
 			float ground = f.h;
 			if ( !GGTerrain::GGTerrain_GetHeight( wx, wz, &ground, 1, 1 ) || ground != ground ) ground = f.h;
+			else ground -= GGTerrain::GGTerrain_DetailAt( wx, wz );
 			const float tt = (f.d - halfW - f.pad) / shape.edge;
 			const float smooth = tt * tt * (3.0f - 2.0f * tt);
 			const float from = f.pad > 0 ? f.h - shape.crown : f.h;
@@ -9996,11 +9993,17 @@ void spline_deleteall( void )
 	g_SplineMarkingsApplied = g_SplineMarkingsPending = 0;
 	GGTerrain::GGTerrain_SetMarkings( nullptr, 0 );
 	spline_deletepavements();
+	GGTerrain::GGTerrain_DetailClear();
 }
 
 void spline_savedata( void )
 {
 	char pPath[ MAX_PATH ];
+	// GG: and the fine sculpted ground (GGTerrainDetail.h)
+	strcpy_s( pPath, MAX_PATH, (g.mysystem.levelBankTestMap_s + "detail.hgt").Get() );
+	GG_GetRealPath( pPath, 1 );
+	if ( FileExist( pPath ) == 1 ) DeleteAFile( pPath );
+	GGTerrain::GGTerrain_DetailSave( pPath );
 	strcpy_s( pPath, MAX_PATH, (g.mysystem.levelBankTestMap_s + "map.spl").Get() );
 	GG_GetRealPath( pPath, 1 );
 	if ( FileExist( pPath ) == 1 ) DeleteAFile( pPath );
@@ -10482,6 +10485,9 @@ void spline_loaddata( void )
 	spline_deleteall();
 	if ( ImGui::GetCurrentContext() ) g_iSplineLoadFrame = ImGui::GetFrameCount();
 	char pPath[ MAX_PATH ];
+	strcpy_s( pPath, MAX_PATH, (g.mysystem.levelBankTestMap_s + "detail.hgt").Get() );
+	GG_GetRealPath( pPath, 0 );
+	GGTerrain::GGTerrain_DetailLoad( pPath );
 	strcpy_s( pPath, MAX_PATH, (g.mysystem.levelBankTestMap_s + "map.spl").Get() );
 	GG_GetRealPath( pPath, 0 );
 	uint32_t version = 0;
@@ -10972,6 +10978,34 @@ bool spline_harness( const char* pCmd, const char* pArg, char* pResult, int resu
 		g_SplineForceBake.insert( fill.id );
 		spline_modified();
 		sprintf_s( pResult, resultSize, "OK: SPLINE_ADDFILL spline %d id %d", si, fill.id );
+		return true;
+	}
+	// the fine sculpted ground (#294): state; at x z; offer 0|1; tick 0|1; brush <mode 1-6> x z radius amount level [times]; undo; redo; clear
+	if ( _stricmp( pCmd, "DETAIL_TEST" ) == 0 )
+	{
+		char what[ 16 ] = "state";
+		float a = 0, b = 0, c = 0, d = 0, e = 0;
+		int mode = 0, times = 1;
+		sscanf_s( pArg, "%15s", what, 16 );
+		if ( _stricmp( what, "at" ) == 0 )
+		{
+			sscanf_s( pArg, "%*s %f %f", &a, &b );
+			_snprintf( pResult, resultSize, "OK: DETAIL_TEST detail=%.3f ground=%.3f without=%.3f", GGTerrain::GGTerrain_DetailAt( a, b ), GGTerrain::GGTerrain_CalculateHeightWithoutDetail( a, b ) + GGTerrain::GGTerrain_DetailAt( a, b ), GGTerrain::GGTerrain_CalculateHeightWithoutDetail( a, b ) );
+			return true;
+		}
+		if ( _stricmp( what, "offer" ) == 0 && sscanf_s( pArg, "%*s %d", &mode ) == 1 ) GGTerrain::g_bSculptDetailOffered = mode != 0;
+		if ( _stricmp( what, "tick" ) == 0 && sscanf_s( pArg, "%*s %d", &mode ) == 1 ) GGTerrain::g_bSculptDetail = mode != 0;
+		if ( _stricmp( what, "clear" ) == 0 ) GGTerrain::GGTerrain_DetailClear();
+		if ( _stricmp( what, "undo" ) == 0 ) undosys_undoevent();
+		if ( _stricmp( what, "redo" ) == 0 ) undosys_redoevent();
+		int changed = 0;
+		if ( _stricmp( what, "brush" ) == 0 && sscanf_s( pArg, "%*s %d %f %f %f %f %f %d", &mode, &a, &b, &c, &d, &e, &times ) >= 5 )
+		{
+			GGTerrain::GGTerrain_DetailStrokeStart();
+			for ( int i = 0; i < times && i < 1000; i++ ) changed += GGTerrain::GGTerrain_DetailBrush( mode, a, b, c, d, e ) ? 1 : 0;
+			GGTerrain::GGTerrain_DetailStrokeEnd();
+		}
+		_snprintf( pResult, resultSize, "OK: DETAIL_TEST tiles=%d changed=%d offered=%d ticked=%d", GGTerrain::GGTerrain_DetailTiles(), changed, GGTerrain::g_bSculptDetailOffered ? 1 : 0, GGTerrain::g_bSculptDetail ? 1 : 0 );
 		return true;
 	}
 	if ( _stricmp( pCmd, "SPLINE_INSERT" ) == 0 )

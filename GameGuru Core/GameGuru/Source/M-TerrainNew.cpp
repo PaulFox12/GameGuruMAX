@@ -1649,7 +1649,7 @@ void imgui_terrain_loop_v3(void)
 				// GG: only while a sculpt stroke is changing the ground (the terrain's undo snapshot is armed by the stroke itself):
 				// a button held over a panel, or with the brush stopped (Roads and Rivers open), marked the objects round the last
 				// pick point and recorded them as moved, an object step on the undo list for every click
-				else if (ImGui::IsMouseDown(0) && ggterrain_extra_params.sculpt_mode != GGTERRAIN_SCULPT_RAMP && ggterrain_extra_params.edit_mode == GGTERRAIN_EDIT_SCULPT && g_iCalculatingChangeBounds != 0)
+				else if (ImGui::IsMouseDown(0) && ggterrain_extra_params.sculpt_mode != GGTERRAIN_SCULPT_RAMP && ggterrain_extra_params.edit_mode == GGTERRAIN_EDIT_SCULPT && (g_iCalculatingChangeBounds != 0 || GGTerrain::GGTerrain_DetailStroke()))
 				{
 					float fRadius = ggterrain_global_render_params2.brushSize;
 					for (t.e = 1; t.e <= g.entityelementlist; t.e++)
@@ -2409,6 +2409,11 @@ void imgui_terrain_loop_v3(void)
 					bool bKeep = spline_sculptkeep();
 					if (ImGui::Checkbox("Keep Off Roads and Rivers##sculptkeep", &bKeep)) spline_setsculptkeep(bKeep);
 					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sculpting leaves the road surfaces and river beds made with Roads and Rivers as they are.\nTheir shoulders and banks are sculpted, and blend from the road to the new ground when it is next applied");
+					if (GGTerrain::g_bSculptDetailOffered)
+					{
+						ImGui::Checkbox("Fine Detail", &GGTerrain::g_bSculptDetail);
+						if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sculpts a second layer over the ground with a point every 25 cm (the ground's own is every 2 m), kept only where you use it.\nRaise, Lower, Level, Blend, Random, Write Height and Restore work on it; Restore takes it away.\nUse a small brush. Grass keeps to the 2 m ground under it.");
+					}
 
 					if (ggterrain_extra_params.sculpt_mode == GGTERRAIN_SCULPT_RANDOM)
 					{

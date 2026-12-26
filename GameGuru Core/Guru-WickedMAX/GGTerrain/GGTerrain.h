@@ -313,6 +313,23 @@ int GGTerrain_GetHeight( float x, float z, float* outHeight, int accurateButSlow
 // area taken as its height), and both over the whole editable area
 uint64_t GGTerrain_GetHeightFingerprintGlobal();
 uint64_t GGTerrain_GetHeightFingerprintRect( float minX, float minZ, float maxX, float maxZ );
+// GG: the fine sculpted layer (#294, GGTerrainDetail.h): the panel's tick and whether it is offered, its brush (mode 1 raise, 2 lower,
+// 3 level, 4 smooth, 5 noise, 6 clear), a stroke for the undo list, its undo steps, and the level's file
+extern bool g_bSculptDetail;
+extern bool g_bSculptDetailOffered;
+bool GGTerrain_DetailBrush( int mode, float x, float z, float radius, float amount, float level );
+float GGTerrain_DetailAt( float x, float z );
+float GGTerrain_CalculateHeightWithoutDetail( float x, float z );
+bool GGTerrain_DetailStroke();
+void GGTerrain_DetailTakeOff( float minX, float minZ, float maxX, float maxZ );
+void GGTerrain_DetailStrokeStart();
+void GGTerrain_DetailStrokeEnd();
+void GGTerrain_DetailUndoRedo( void* pEventData );
+void GGTerrain_DetailUndoDelete( void* pEventData );
+void GGTerrain_DetailClear();
+int GGTerrain_DetailTiles();
+int GGTerrain_DetailSave( const char* pPath );
+int GGTerrain_DetailLoad( const char* pPath );
 uint64_t GGTerrain_GetHeightFingerprint();
 // GG: the edit maps for a tool that writes them directly (the spline roads). Sculpt heights (normalized, see
 // GGTerrain_HeightToEdit) and their types, rows flipped as the height function reads them (index (4095 - z) * 4096 + x);

@@ -48,7 +48,8 @@ enum eUndoEventType
 	eUndoSys_Terrain_ScaleTree,		//
 	eUndoSys_Terrain_PaintTree,		//
 	eUndoSys_Terrain_SculptMovedObject,
-	eUndoSys_Spline_Change
+	eUndoSys_Spline_Change,
+	eUndoSys_Terrain_SculptDetail // GG: a stroke of the fine sculpted layer; on the splines' stack, its data its own
 };
 struct sUndoStackItem
 {

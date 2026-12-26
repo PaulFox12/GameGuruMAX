@@ -13,6 +13,7 @@ int g_UndoSysMasterMultipleEventsCount = 0;
 std::stack<sUndoStackItem> g_UndoSysSplineStack[2];
 extern void spline_performundoredo(void* pEventData);
 extern void spline_undodelete(void* pEventData);
+namespace GGTerrain { void GGTerrain_DetailUndoRedo(void* pEventData); void GGTerrain_DetailUndoDelete(void* pEventData); }
 
 // 
 // UNDO SYSTEM CORE
@@ -274,7 +275,8 @@ void undosys_undoredoevent_core ( eUndoMasterList eList, eUndoMasterList eListFo
 			{
 				// the spline tool adds the redo action (its splines as they are now) before it performs the undo
 				undosys_setlist(eListForRedo);
-				spline_performundoredo(item.pEventData);
+				if (item.event == eUndoSys_Terrain_SculptDetail) GGTerrain::GGTerrain_DetailUndoRedo(item.pEventData);
+				else spline_performundoredo(item.pEventData);
 				undosys_setlist(eList);
 				break;
 			}
@@ -328,7 +330,8 @@ void undosys_clearall(void)
 	for (int n = 0; n < undostacksize; n++)
 	{
 		sUndoStackItem eventitem = g_UndoSysSplineStack[eUndoSys_UndoList].top();
-		spline_undodelete(eventitem.pEventData);
+		if (eventitem.event == eUndoSys_Terrain_SculptDetail) GGTerrain::GGTerrain_DetailUndoDelete(eventitem.pEventData);
+		else spline_undodelete(eventitem.pEventData);
 		g_UndoSysSplineStack[eUndoSys_UndoList].pop();
 	}
 	undosys_clearredostack();
@@ -359,7 +362,8 @@ void undosys_clearredostack (void)
 	for (int n = 0; n < redostacksize; n++)
 	{
 		sUndoStackItem eventitem = g_UndoSysSplineStack[eUndoSys_RedoList].top();
-		spline_undodelete(eventitem.pEventData);
+		if (eventitem.event == eUndoSys_Terrain_SculptDetail) GGTerrain::GGTerrain_DetailUndoDelete(eventitem.pEventData);
+		else spline_undodelete(eventitem.pEventData);
 		g_UndoSysSplineStack[eUndoSys_RedoList].pop();
 	}
 }
