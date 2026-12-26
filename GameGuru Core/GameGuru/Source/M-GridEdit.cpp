@@ -24719,6 +24719,14 @@ void gridedit_save_map ( void )
 		if ( g.savenoreloadflag == 0 )
 		{
 			gridedit_load_map ( );
+
+			// the load cleared the auto flatten pads and the Clear Grass and Trees areas, which only a level opened by hand made again
+			GGGrass::GGGrass_DeferInstanceUpdates(1);
+			for (int te = 1; te <= g.entityelementlist; te++)
+			{
+				if (t.entityelement[te].bankindex > 0) entity_autoFlattenWhenAdded(te);
+			}
+			GGGrass::GGGrass_DeferInstanceUpdates(0);
 		}
 		t.entityorsegmententrieschanged=0;
 	}
