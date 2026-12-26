@@ -99,7 +99,7 @@ extern int sTerrainSelectionID[32];
 #define SPLINE_NODE_HOLDHEIGHT 2 // a road is built up or cut down to the node's height (its y) there; at a junction, every road meeting there
 
 #define SPLINE_FILE_MAGIC 0x50534747 // 'GGSP'
-#define SPLINE_FILE_VERSION 28 // 2: road settings and the bake; 3: river settings; 4: the river's water; 5: Raise Low Banks; 6: See Depth; 7: rapids; 8: Bank Foam; 9: placement layers; 10: layer names, keep apart, freeze, Calm River End; 11: Follow Slope; 12: a layer's name is its entity's unless set; 13: Jitter Across; 14: the preset; 15: each segment's curve; 16: Lay Flat; 17: Wade Depth; 18: road markings; 19: At Junctions; 20: Solid on Crests; 21: bank planting; 22: pavements; 23: Kerb Offset, each segment's pavements; 24: nothing new in the file: a level saved before it bakes its paved roads again once it is loaded (the ground out to the kerb); 25: each placed entity's slot, the slots left empty (detached); 26: a road's carriageway (none: kerbs and pavements only) and a closed road's inside paved, and the Fill Block kind; 27: a fill's own paving (its tile, over the fill or the whole block, its grid); 28: a road's asphalt wear
+#define SPLINE_FILE_VERSION 29 // 2: road settings and the bake; 3: river settings; 4: the river's water; 5: Raise Low Banks; 6: See Depth; 7: rapids; 8: Bank Foam; 9: placement layers; 10: layer names, keep apart, freeze, Calm River End; 11: Follow Slope; 12: a layer's name is its entity's unless set; 13: Jitter Across; 14: the preset; 15: each segment's curve; 16: Lay Flat; 17: Wade Depth; 18: road markings; 19: At Junctions; 20: Solid on Crests; 21: bank planting; 22: pavements; 23: Kerb Offset, each segment's pavements; 24: nothing new in the file: a level saved before it bakes its paved roads again once it is loaded (the ground out to the kerb); 25: each placed entity's slot, the slots left empty (detached); 26: a road's carriageway (none: kerbs and pavements only) and a closed road's inside paved, and the Fill Block kind; 27: a fill's own paving (its tile, over the fill or the whole block, its grid); 28: a road's asphalt wear; 29: its paving's wear, moss and relief
 
 #define SPLINE_MAP_SIZE 4096 // the terrain's sculpt, paint and grass maps over the editable area
 #define SPLINE_UNITS_PER_M 39.37f
@@ -250,6 +250,9 @@ struct sSplineRoad
 	char fillSurface[260] = "";
 	int wearSame = 1; // its asphalt as worn as its lines (markWear), else by wearAsphalt
 	float wearAsphalt = 0.0f; // 0 as painted, 1 faded, cracked and patched all over
+	float wearPave = 0.5f; // its paving's (or a fill's own): 0 as its texture, 1 every stone stained, cracked or chipped
+	float mossPave = 0.4f; // moss in its joints, 0 to 1
+	float reliefPave = 1.0f; // how far its stones stand up: 0 flat, 1 as its normal map, up to 3
 };
 // the markings' settings, all of a road's from markCentre to markCrestSight
 #define SPLINE_MARK_BYTES (offsetof( sSplineRoad, markCrestSight ) + sizeof(float) - offsetof( sSplineRoad, markCentre ))
@@ -8100,6 +8103,9 @@ static void spline_parsepresets( const char* pText, bool bUser, std::vector<sSpl
 		}
 		else if ( key == "tilesize" ) p.road.paveTileSize = f * M;
 		else if ( key == "kerboffset" ) p.road.paveInset = f * M;
+		else if ( key == "pavingwear" ) p.road.wearPave = std::min( 1.0f, std::max( 0.0f, f ) );
+		else if ( key == "pavingmoss" ) p.road.mossPave = std::min( 1.0f, std::max( 0.0f, f ) );
+		else if ( key == "pavingrelief" ) p.road.reliefPave = std::min( 3.0f, std::max( 0.0f, f ) );
 		else if ( key == "pavetexture" )
 		{
 			memset( p.road.paveColour, 0, sizeof(p.road.paveColour) );
@@ -8467,6 +8473,9 @@ static void spline_writepreset( std::string& out, const sSplinePreset& p )
 			if ( r.paveTile[0] || !r.paveColour[0] ) line( "pavetile", r.paveTile );
 			else line( "pavetexture", r.paveColour );
 			metres( "tilesize", r.paveTileSize );
+			number( "pavingwear", r.wearPave );
+			number( "pavingmoss", r.mossPave );
+			number( "pavingrelief", r.reliefPave );
 		}
 	}
 	else
@@ -8744,6 +8753,38 @@ static bool spline_rowtile( sSplineRoad& r, bool bFill )
 	return bChanged;
 }
 
+// how worn and mossy a paving is (a road's pavements, or a fill's own), and the same given to every road and fill; true when
+// changed
+static bool spline_rowpavewear( sSplineRoad& r, bool bFill )
+{
+	bool bChanged = false;
+	ImGui::PushID( bFill ? "fillpavingwear" : "pavingwear" );
+	spline_row( "Paving Wear" );
+	bChanged |= ImGui::SliderFloat( "##splinepavingwear", &r.wearPave, 0.0f, 1.0f, "%.2f" );
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Shown by the DX12 build. 0 the texture laid over and over, as it is. Higher: every stone its own (the repeat goes), stained, cracked and chipped,\nin patches that differ from one part of the town to the next" );
+	spline_row( "Paving Moss" );
+	bChanged |= ImGui::SliderFloat( "##splinepavingmoss", &r.mossPave, 0.0f, 1.0f, "%.2f" );
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Shown by the DX12 build. Moss in the joints, in patches" );
+	spline_row( "Paving Relief" );
+	bChanged |= ImGui::SliderFloat( "##splinepavingrelief", &r.reliefPave, 0.0f, 3.0f, "%.2f" );
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Shown by the DX12 build. How far its stones stand up: 0 flat, 1 as its normal map has them" );
+	ImGui::SetCursorPosX( fRowFieldX );
+	if ( ImGui::Button( "Use on All Paving##splinepavingall" ) )
+	{
+		for ( sSpline& other : g_Splines )
+		{
+			if ( other.kind != SPLINE_KIND_ROAD && other.kind != SPLINE_KIND_FILL ) continue;
+			other.road.wearPave = r.wearPave;
+			other.road.mossPave = r.mossPave;
+			other.road.reliefPave = r.reliefPave;
+		}
+		bChanged = true;
+	}
+	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Every road's pavements and every fill in the level as worn and mossy as this (Undo puts them back)" );
+	ImGui::PopID();
+	return bChanged;
+}
+
 // a fill's own paving (a Fill Block's, or a Paved Area's inside): what it covers, its tile, and the grid its block's
 // pavements and fill are tiled on as one; true when changed
 static bool spline_rowfillpaving( sSpline& s, int si )
@@ -8754,7 +8795,11 @@ static bool spline_rowfillpaving( sSpline& s, int si )
 	spline_row( "Paving" );
 	bChanged |= ImGui::Combo( "##splinefillmode", &r.fillMode, modes, 3 );
 	if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "The Roads': each road's pavement carried on over it, as far as the next road's.\nFill Only: its own tile past the pavements, which keep theirs.\nWhole Block: its own tile over the pavements round it too, kerb to kerb." );
-	if ( r.fillMode != SPLINE_FILLMODE_ROADS ) bChanged |= spline_rowtile( r, true );
+	if ( r.fillMode != SPLINE_FILLMODE_ROADS )
+	{
+		bChanged |= spline_rowtile( r, true );
+		if ( s.kind == SPLINE_KIND_FILL ) bChanged |= spline_rowpavewear( r, true );
+	}
 	const char* grids[] = { "Longest Side", "Square to World", "Angle" };
 	spline_row( "Grid" );
 	bChanged |= ImGui::Combo( "##splinefillgrid", &r.fillGrid, grids, 3 );
@@ -9788,6 +9833,7 @@ void spline_imgui_panel( float w )
 						bChanged |= spline_rowmetres( "Corner Radius", "##splinepaveradius", &r.paveRadius, 0.0f, 20.0f );
 						if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Where another road joins or crosses it, the kerb turns the corner on this radius" );
 						bChanged |= spline_rowtile( r, false );
+						bChanged |= spline_rowpavewear( r, false );
 					}
 				}
 				if ( bChanged ) spline_modified();
@@ -10183,6 +10229,10 @@ void spline_savedata( void )
 		// version 28: the asphalt's wear
 		put( &r.wearSame, sizeof(r.wearSame) );
 		put( &r.wearAsphalt, sizeof(r.wearAsphalt) );
+		// version 29: the paving's wear, moss and relief
+		put( &r.wearPave, sizeof(r.wearPave) );
+		put( &r.mossPave, sizeof(r.mossPave) );
+		put( &r.reliefPave, sizeof(r.reliefPave) );
 		const uint32_t bytes = (uint32_t)record.size();
 		fwrite( &bytes, sizeof(bytes), 1, fp );
 		if ( bytes ) fwrite( record.data(), bytes, 1, fp );
@@ -10443,11 +10493,13 @@ static bool spline_readfile( const char* pPath, std::vector<sSpline>& out, uint3
 						// before version 28 a road's asphalt was as painted, however worn its lines
 						s.road.wearSame = 0;
 						if ( version >= 28 && get( &s.road.wearSame, sizeof(s.road.wearSame) ) ) get( &s.road.wearAsphalt, sizeof(s.road.wearAsphalt) );
-						if ( version < 28 && s.preset[0] && s.presetSignature == spline_presetsignature( s, version < 17 ? offsetof( sSplineRiver, wadeDepth ) : version < 21 ? offsetof( sSplineRiver, plantGrass ) : sizeof(sSplineRiver), version < 16 ? offsetof( sSplineLayer, layFlat ) : sizeof(sSplineLayer), version < 18 ? offsetof( sSplineRoad, markCentre ) : version < 19 ? offsetof( sSplineRoad, markJunctions ) : version < 20 ? offsetof( sSplineRoad, markCrestSight ) : version < 22 ? offsetof( sSplineRoad, paveSides ) : version < 23 ? offsetof( sSplineRoad, paveInset ) : version < 26 ? offsetof( sSplineRoad, carriageway ) : version < 27 ? offsetof( sSplineRoad, fillMode ) : offsetof( sSplineRoad, wearSame ) ) )
+						// before version 29 its paving had no wear of its own: it takes a new road's
+						if ( version >= 29 && get( &s.road.wearPave, sizeof(s.road.wearPave) ) && get( &s.road.mossPave, sizeof(s.road.mossPave) ) ) get( &s.road.reliefPave, sizeof(s.road.reliefPave) );
+						if ( version < 29 && s.preset[0] && s.presetSignature == spline_presetsignature( s, version < 17 ? offsetof( sSplineRiver, wadeDepth ) : version < 21 ? offsetof( sSplineRiver, plantGrass ) : sizeof(sSplineRiver), version < 16 ? offsetof( sSplineLayer, layFlat ) : sizeof(sSplineLayer), version < 18 ? offsetof( sSplineRoad, markCentre ) : version < 19 ? offsetof( sSplineRoad, markJunctions ) : version < 20 ? offsetof( sSplineRoad, markCrestSight ) : version < 22 ? offsetof( sSplineRoad, paveSides ) : version < 23 ? offsetof( sSplineRoad, paveInset ) : version < 26 ? offsetof( sSplineRoad, carriageway ) : version < 27 ? offsetof( sSplineRoad, fillMode ) : version < 28 ? offsetof( sSplineRoad, wearSame ) : offsetof( sSplineRoad, wearPave ) ) )
 						{
 							// still as its preset set it, by the settings that file had: so too by today's (Lay Flat, Wade
 							// Depth, the road's markings, lines at junctions, Solid on Crests, bank planting, pavements and
-							// a fill's own paving added since), so it doesn't show as edited
+							// a fill's own paving, asphalt and paving wear added since), so it doesn't show as edited
 							s.presetSignature = spline_presetsignature( s );
 						}
 						if ( version < 12 )
@@ -11045,6 +11097,16 @@ bool spline_harness( const char* pCmd, const char* pArg, char* pResult, int resu
 			else if ( _stricmp( key, "asphaltwear" ) == 0 ) { r.wearSame = value < 0 ? 1 : 0; if ( value >= 0 ) r.wearAsphalt = value; }
 			if ( _stricmp( key, "wear" ) != 0 ) spline_modified();
 			sprintf_s( pResult, resultSize, "OK: SPLINE_SETROAD %d linewear=%.2f asphaltsame=%d asphaltwear=%.2f", id, r.markWear, r.wearSame, r.wearAsphalt );
+			return true;
+		}
+		if ( _stricmp( key, "pavingwear" ) == 0 || _stricmp( key, "pavingmoss" ) == 0 || _stricmp( key, "pavingrelief" ) == 0 || _stricmp( key, "paving" ) == 0 )
+		{
+			// pavingwear 0-1, pavingmoss 0-1, pavingrelief 0-3, paving 0: only read
+			if ( _stricmp( key, "pavingwear" ) == 0 ) r.wearPave = value;
+			else if ( _stricmp( key, "pavingmoss" ) == 0 ) r.mossPave = value;
+			else if ( _stricmp( key, "pavingrelief" ) == 0 ) r.reliefPave = value;
+			if ( _stricmp( key, "paving" ) != 0 ) spline_modified();
+			sprintf_s( pResult, resultSize, "OK: SPLINE_SETROAD %d pavingwear=%.2f pavingmoss=%.2f pavingrelief=%.2f", id, r.wearPave, r.mossPave, r.reliefPave );
 			return true;
 		}
 		if ( _stricmp( key, "carriageway" ) == 0 ) r.carriageway = value != 0 ? 1 : 0;
