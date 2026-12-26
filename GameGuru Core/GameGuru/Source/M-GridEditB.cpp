@@ -23513,8 +23513,46 @@ struct sCopiedLogicConnections
 	int iObjectRelationships[999][10];
 	int iObjectRelationshipsType[999][10];
 	int iObjectRelationshipsData[999][10];
+	int iCount;
 };
 std::vector<sCopiedLogicConnections> g_copiedLogicConnectionList;
+
+// the pieces in the rubberband list, whose link IDs are those of the pieces they were made from, given link IDs of their own
+// with the links between them kept; a link to anything else is let go
+void RelinkPiecesInRubberBand (void)
+{
+	std::map<int, int> newIDs;
+	int iNextID = 0;
+	for (int i = 0; i < g.entityrubberbandlist.size(); i++)
+	{
+		int iLinkID = t.entityelement[g.entityrubberbandlist[i].e].eleprof.iObjectLinkID;
+		if (iLinkID > 0 && newIDs.find(iLinkID) == newIDs.end())
+		{
+			if (iNextID == 0) iNextID = GenerateRelationshipUniqueLinkID(); else iNextID++;
+			newIDs[iLinkID] = iNextID;
+		}
+	}
+	for (int i = 0; i < g.entityrubberbandlist.size(); i++)
+	{
+		entityeleproftype& eleprof = t.entityelement[g.entityrubberbandlist[i].e].eleprof;
+		if (eleprof.iObjectLinkID > 0) eleprof.iObjectLinkID = newIDs[eleprof.iObjectLinkID];
+		for (int r = 0; r < 10; r++)
+		{
+			if (eleprof.iObjectRelationships[r] == 0) continue;
+			std::map<int, int>::iterator it = newIDs.find(eleprof.iObjectRelationships[r]);
+			if (it != newIDs.end())
+			{
+				eleprof.iObjectRelationships[r] = it->second;
+			}
+			else
+			{
+				eleprof.iObjectRelationships[r] = 0;
+				eleprof.iObjectRelationshipsType[r] = 0;
+				eleprof.iObjectRelationshipsData[r] = 0;
+			}
+		}
+	}
+}
 
 void DuplicateLogicConnectionsCopyOriginal (std::vector<sRubberBandType> vEntityDuplicateList, int iOriginalGroupIndexSpecified)
 {
@@ -23522,16 +23560,19 @@ void DuplicateLogicConnectionsCopyOriginal (std::vector<sRubberBandType> vEntity
 	{
 		// the size of the list 
 		g_iCopiedLogicConnectionsCount = (int)vEntityDuplicateList.size();
+		if (g_iCopiedLogicConnectionsCount > 999) g_iCopiedLogicConnectionsCount = 999;
 
 		// expand storage to include iOriginalGroupIndexSpecified index
 		while (g_copiedLogicConnectionList.size() <= iOriginalGroupIndexSpecified)
 		{
 			sCopiedLogicConnections item;
+			item.iCount = 0;
 			g_copiedLogicConnectionList.push_back(item);
 		}
 
 		// store data for group list
 		sCopiedLogicConnections item;
+		item.iCount = g_iCopiedLogicConnectionsCount;
 		for (int listindex = 0; listindex < g_iCopiedLogicConnectionsCount; listindex++)
 		{
 			// original connection data
@@ -23550,11 +23591,31 @@ void DuplicateLogicConnectionsCopyOriginal (std::vector<sRubberBandType> vEntity
 
 void DuplicateLogicConnections (std::vector<sRubberBandType> vEntityDuplicateList, int iOriginalGroupIndexSpecified)
 {
+	// each copy has its own count: one count for all let go of the links of every copy after the first
+	g_iCopiedLogicConnectionsCount = 0;
+	if (iOriginalGroupIndexSpecified > -1 && iOriginalGroupIndexSpecified < g_copiedLogicConnectionList.size())
+	{
+		g_iCopiedLogicConnectionsCount = g_copiedLogicConnectionList[iOriginalGroupIndexSpecified].iCount;
+	}
 	if (g_iCopiedLogicConnectionsCount > 0)
 	{
 		// have 'vEntityDuplicateList' which is the original and g.entityrubberbandlist which is the duplicated copy
 		sCopiedLogicConnections item = g_copiedLogicConnectionList[iOriginalGroupIndexSpecified];
-		
+
+		// a copy with no links of its own takes the smart object's
+		bool bAnyLinks = false;
+		for (int listindex = 0; listindex < g_iCopiedLogicConnectionsCount && bAnyLinks == false; listindex++)
+		{
+			if (item.iObjectLinkID[listindex] != 0) bAnyLinks = true;
+		}
+		g_copiedLogicConnectionList[iOriginalGroupIndexSpecified].iCount = 0;
+		if (bAnyLinks == false)
+		{
+			RelinkPiecesInRubberBand();
+			g_iCopiedLogicConnectionsCount = 0;
+			return;
+		}
+
 		if (g_iCopiedLogicConnectionsCount != g.entityrubberbandlist.size())
 		{
 			//PE: Somehow g_iCopiedLogicConnectionsCount is larger then g.entityrubberbandlist.size() and you end up with a crash.
@@ -23687,6 +23748,16 @@ int DuplicateFromListToCursor(std::vector<sRubberBandType> vEntityDuplicateList,
 			int iStoreFlattenID = t.entityelement[t.e].eleprof.iFlattenID;
 			t.entityelement[t.e].eleprof = t.entityelement[e].eleprof;
 			t.entityelement[t.e].eleprof.iFlattenID = iStoreFlattenID;
+			if (t.entityelement[e].y <= -48000.0f)
+			{
+				// made from a smart object's hidden original: what a placement holds outside its profile comes too
+				t.entityelement[t.e].iAllowBuletHole = t.entityelement[e].iAllowBuletHole;
+				t.entityelement[t.e].iClearVegetation = t.entityelement[e].iClearVegetation;
+				t.entityelement[t.e].iCanGoUnderwater = t.entityelement[e].iCanGoUnderwater;
+				t.entityelement[t.e].fDecalSpeed = t.entityelement[e].fDecalSpeed;
+				t.entityelement[t.e].fDecalOpacity = t.entityelement[e].fDecalOpacity;
+				t.entityelement[t.e].spawn = t.entityelement[e].spawn;
+			}
 
 			PositionObject(t.entityelement[t.e].obj, t.entityelement[t.e].x, t.entityelement[t.e].y, t.entityelement[t.e].z);
 			RotateObject(t.entityelement[t.e].obj, t.entityelement[t.e].rx, t.entityelement[t.e].ry, t.entityelement[t.e].rz);
@@ -23732,6 +23803,11 @@ int DuplicateFromListToCursor(std::vector<sRubberBandType> vEntityDuplicateList,
 
 		// clone all the logic connections
 		DuplicateLogicConnections(vEntityDuplicateList, iOriginalGroupIndexForChild);
+		if (iOriginalGroupIndexForChild == -1 && t.entityelement[vEntityDuplicateList[0].e].y <= -48000.0f)
+		{
+			// a new copy of a smart object: its pieces linked to each other, not to the hidden original's
+			RelinkPiecesInRubberBand();
+		}
 
 		// Select and add first entity to cursor, along with the rubberband.
 		if (iAnchorEntityIndex != -1 && bAttachToCursor == true)
@@ -24192,7 +24268,137 @@ void MakeFPELine (LPSTR pLine, LPSTR pFieldName, int iOptionalIndex, cstr str)
 	strcat (pLine, str.Get());
 }
 
-bool SaveGroup(int iGroupID, LPSTR pObjectSavedFilename)
+// a smart object's pieces exactly as they are set up (script, name, sounds, materials, shader, light, particle, ticks, links),
+// in a file beside its .fpe written and read as a level's own elements are: the level's lists are put aside meanwhile, and
+// the writer and the reader see one that holds only the pieces
+struct sElementListsPutAside
+{
+	std::vector<entitytype> entityelement;
+	std::vector<std::vector<int>> entityshadervar;
+	std::vector<sRubberBandType> vGroupList[MAXGROUPSLISTS];
+	cstr sGroupListName[MAXGROUPSLISTS];
+	cstr elementsfilename_s;
+	int entityelementlist, entityelementmax, e, ttentid, failedtoload, iAddMode;
+
+	sElementListsPutAside(std::vector<entitytype>& pieces, LPSTR pFilename)
+	{
+		extern int g_iAddEntityElementsMode;
+		entityelementlist = g.entityelementlist;
+		entityelementmax = g.entityelementmax;
+		e = t.e;
+		ttentid = t.ttentid;
+		failedtoload = t.failedtoload;
+		iAddMode = g_iAddEntityElementsMode;
+		elementsfilename_s = t.elementsfilename_s;
+		entityelement.swap(t.entityelement);
+		entityshadervar.swap(t.entityshadervar);
+		for (int l = 0; l < MAXGROUPSLISTS; l++)
+		{
+			vGroupList[l].swap(vEntityGroupList[l]);
+			sGroupListName[l] = sEntityGroupListName[l];
+			sEntityGroupListName[l] = "";
+		}
+		t.entityelement.swap(pieces);
+		g.entityelementlist = (int)t.entityelement.size() - 1;
+		g.entityelementmax = g.entityelementlist;
+		Dim2(t.entityshadervar, g.entityelementmax, g.globalselectedshadermax);
+		t.elementsfilename_s = pFilename;
+	}
+	void PutBack(std::vector<entitytype>& pieces)
+	{
+		extern int g_iAddEntityElementsMode;
+		pieces.swap(t.entityelement);
+		t.entityelement.swap(entityelement);
+		t.entityshadervar.swap(entityshadervar);
+		for (int l = 0; l < MAXGROUPSLISTS; l++)
+		{
+			vEntityGroupList[l].swap(vGroupList[l]);
+			sEntityGroupListName[l] = sGroupListName[l];
+		}
+		g.entityelementlist = entityelementlist;
+		g.entityelementmax = entityelementmax;
+		t.e = e;
+		t.ttentid = ttentid;
+		t.failedtoload = failedtoload;
+		g_iAddEntityElementsMode = iAddMode;
+		t.elementsfilename_s = elementsfilename_s;
+	}
+};
+
+bool SaveGroupElements(std::vector<sRubberBandType>& list, LPSTR pFilename)
+{
+	std::vector<entitytype> pieces(list.size() + 1);
+	for (int i = 0; i < list.size(); i++)
+	{
+		entitytype& piece = pieces[i + 1];
+		piece = t.entityelement[list[i].e];
+
+		// what is this placement's own, or this level's, stays out
+		piece.bankindex = 1;
+		piece.creationOfGroupID = 0;
+		piece.eleprof.iFlattenID = -1;
+		piece.eleprof.light.index = 0;
+		piece.eleprof.trigger.waypointzoneindex = 0;
+		piece.eleprof.iObjectReserved1 = 0;
+		piece.eleprof.iObjectReserved2 = 0;
+		piece.eleprof.iObjectReserved3 = 0;
+	}
+	sElementListsPutAside aside(pieces, pFilename);
+	entity_saveelementsdata(false);
+	aside.PutBack(pieces);
+	return FileExist(pFilename) == 1;
+}
+
+void LoadGroupElements(LPSTR pFilename)
+{
+	// the pieces just made from the .fpe's list are in g.entityrubberbandlist, in the file's order
+	int iCount = (int)g.entityrubberbandlist.size();
+	if (iCount == 0 || FileExist(pFilename) != 1) return;
+	std::vector<entitytype> pieces(iCount + 1);
+	for (int i = 0; i < iCount; i++)
+	{
+		// each starts as made from its .fpe, for what the file doesn't hold; no bank index, so the reader takes its slot
+		pieces[i + 1] = t.entityelement[g.entityrubberbandlist[i].e];
+		pieces[i + 1].bankindex = 0;
+	}
+	extern int g_iAddEntityElementsMode;
+	sElementListsPutAside aside(pieces, pFilename);
+	g_iAddEntityElementsMode = 2;
+	t.failedtoload = 0;
+	void c_entity_loadelementsdata(void);
+	c_entity_loadelementsdata();
+	bool bLoaded = (t.failedtoload == 0 && g.entityelementlist == iCount);
+	aside.PutBack(pieces);
+	if (bLoaded == false || pieces.size() < iCount + 1)
+	{
+		timestampactivity(0, "a smart object's pieces and its own list don't match, so they are as their .fpe files have them");
+		return;
+	}
+	for (int i = 0; i < iCount; i++)
+	{
+		if (pieces[i + 1].bankindex == 0) continue;
+		int e = g.entityrubberbandlist[i].e;
+		entitytype& element = t.entityelement[e];
+		int iLightIndex = element.eleprof.light.index;
+		int iFlattenID = element.eleprof.iFlattenID;
+		int iGroupReference = element.eleprof.groupreference;
+		element.eleprof = pieces[i + 1].eleprof;
+		element.eleprof.light.index = iLightIndex;
+		element.eleprof.iFlattenID = iFlattenID;
+		element.eleprof.groupreference = iGroupReference;
+		element.eleprof.newparticle.emitterid = -1;
+		element.eleprof.transparency = t.entityprofile[element.bankindex].transparency;
+		element.iAllowBuletHole = pieces[i + 1].iAllowBuletHole;
+		element.iClearVegetation = pieces[i + 1].iClearVegetation;
+		element.iCanGoUnderwater = pieces[i + 1].iCanGoUnderwater;
+		element.fDecalSpeed = pieces[i + 1].fDecalSpeed;
+		element.fDecalOpacity = pieces[i + 1].fDecalOpacity;
+		element.spawn = pieces[i + 1].spawn;
+	}
+	RelinkPiecesInRubberBand();
+}
+
+bool SaveGroup(int iGroupID, LPSTR pObjectSavedFilename, bool bSaveProperties, bool bOverwrite)
 {
 	if (current_selected_group < 0) return false;
 	// collect all objects in this group
@@ -24267,15 +24473,33 @@ bool SaveGroup(int iGroupID, LPSTR pObjectSavedFilename)
 	char pLine[MAX_PATH];
 
 	// check if one already exists of this name
+	bool bReplacing = false;
 	if (FileExist(pGroupObjectFilename) == 1)
 	{
-		strcpy(cTriggerMessage, "Group failed to save - an object of this name already exists!");
-		bTriggerMessage = true;
-		return false;
+		if (bOverwrite == false)
+		{
+			strcpy(cTriggerMessage, "Group failed to save - an object of this name already exists!");
+			bTriggerMessage = true;
+			return false;
+		}
+		bReplacing = true;
+		DeleteAFile(pGroupObjectFilename);
 	}
 
 	// write smart object
 	if (FileOpen(1) == 1) CloseFile (1);
+
+	// its pieces as they are set up go in a file of the same name beside it
+	char pElementsFilename[MAX_PATH];
+	strcpy (pElementsFilename, pGroupObjectFilename);
+	strcpy (pElementsFilename + strlen(pElementsFilename) - 4, ".ele");
+	if (FileExist(pElementsFilename) == 1) DeleteAFile(pElementsFilename);
+	bool bElementsSaved = false;
+	if (bSaveProperties == true)
+	{
+		bElementsSaved = SaveGroupElements(g.entityrubberbandlist, pElementsFilename);
+	}
+
 	OpenToWrite (1, pGroupObjectFilename);
 	if (FileOpen(1) == 1)
 	{
@@ -24286,6 +24510,11 @@ bool SaveGroup(int iGroupID, LPSTR pObjectSavedFilename)
 		WriteString (1, "; group details");
 		MakeFPELine(pLine, "isgroupobject", 0, cstr(1)); WriteString (1, pLine);
 		MakeFPELine(pLine, "groupobjcount", 0, cstr(iGroupCount)); WriteString (1, pLine);
+		if (bElementsSaved == true)
+		{
+			LPSTR pNameOnly = strrchr(pElementsFilename, '\\');
+			MakeFPELine(pLine, "groupelements", 0, cstr(pNameOnly ? pNameOnly + 1 : pElementsFilename)); WriteString (1, pLine);
+		}
 		WriteString (1, "");
 		WriteString (1, "; group list");
 		int e = g.entityrubberbandlist[0].e;
@@ -24367,6 +24596,7 @@ bool SaveGroup(int iGroupID, LPSTR pObjectSavedFilename)
 				{
 					GG_SetWritablesToRoot(true);
 				}
+				if (bReplacing == true && FileExist(BackBufferCacheName.Get()) == 1) DeleteAFile(BackBufferCacheName.Get());
 				SaveImage(BackBufferCacheName.Get(), iEntityGroupListImage[current_selected_group]);
 				GG_SetWritablesToRoot(false);
 			}
@@ -24381,7 +24611,43 @@ bool SaveGroup(int iGroupID, LPSTR pObjectSavedFilename)
 
 	// success
 	strcpy (pObjectSavedFilename, pGroupObjectFilename + strlen(pEntityBankFolder));
+
+	// a smart object saved over: its copies in this level are made again from it now, those in other levels as these load
+	if (bReplacing == true)
+	{
+		std::vector<sRubberBandType> storerubberbandlist = g.entityrubberbandlist;
+		int iStoreSelectedGroupID = vEntityGroupList[current_selected_group][0].iGroupID;
+		for (int entid = 1; entid <= g.entidmaster; entid++)
+		{
+			if (stricmp(t.entitybank_s[entid].Get(), pObjectSavedFilename) == NULL)
+			{
+				extern void ReloadEntityIDInSitu(int);
+				ReloadEntityIDInSitu(entid);
+				break;
+			}
+		}
+		g.entityrubberbandlist = storerubberbandlist;
+		current_selected_group = -1;
+		for (int l = 0; l < MAXGROUPSLISTS; l++)
+		{
+			if (vEntityGroupList[l].size() > 0 && vEntityGroupList[l][0].iGroupID == iStoreSelectedGroupID && vEntityGroupList[l][0].e == storerubberbandlist[0].e) current_selected_group = l;
+		}
+	}
 	return true;
+}
+
+// does a smart object of this name (as typed, under entitybank\user) exist already
+bool GroupNameExists(LPSTR pObjectName)
+{
+	char pFilename[MAX_PATH];
+	strcpy (pFilename, g.fpscrootdir_s.Get());
+	strcat (pFilename, "\\Files\\entitybank\\");
+	GG_GetRealPath(pFilename, true);
+	strcat (pFilename, "user\\");
+	strcat (pFilename, pObjectName);
+	if (strnicmp (pFilename + strlen(pFilename) - 4, ".fpe", 4) != NULL) strcat (pFilename, ".fpe");
+	GG_GetRealPath(pFilename, false);
+	return FileExist(pFilename) == 1;
 }
 
 bool ReadFPELine (LPSTR pTryField, LPSTR pThisField, int* piOptionalIndex)
@@ -24417,6 +24683,7 @@ bool LoadGroup(LPSTR pAbsFilename)
 	cstr sGroupObjectName;
 	int iGroupCount = 0;
 	bool bGroupFileValid = false;
+	cstr sGroupElements = "";
 	g.entityrubberbandlist.clear();
 	sObjTable* pObjTable = NULL;
 	std::vector<int> entityIDsNewlyCreated;
@@ -24429,9 +24696,10 @@ bool LoadGroup(LPSTR pAbsFilename)
 
 		// parse group file
 		std::vector <cstr> groupdata_s;
-		Dim (groupdata_s, 9999);
+		const int iMaxGroupLines = 29999; // about 30 lines a piece
+		Dim (groupdata_s, iMaxGroupLines);
 		LoadArray (pAbsFilename, groupdata_s);
-		for (int groupline = 0; groupline < 9999; groupline++)
+		for (int groupline = 0; groupline < iMaxGroupLines; groupline++)
 		{
 			cstr line_s = groupdata_s[groupline];
 			if (Len(line_s.Get()) > 0)
@@ -24462,8 +24730,9 @@ bool LoadGroup(LPSTR pAbsFilename)
 					{
 						iGroupCount = t.value1;
 						pObjTable = new sObjTable[iGroupCount + 1];
-						memset(pObjTable, 0, sizeof(pObjTable));
+						memset(pObjTable, 0, sizeof(sObjTable) * (iGroupCount + 1));
 					}
+					t.tryfield_s = "groupelements"; if (t.field_s == t.tryfield_s)  sGroupElements = t.value_s;
 					if (iGroupCount > 0 && bGroupFileValid == true)
 					{
 						int iOptionalIndex = 0;
@@ -24607,6 +24876,17 @@ bool LoadGroup(LPSTR pAbsFilename)
 		// in this mode we just want the entity profiles from any groups, no need to instantiate entity elements yet
 		if (g_iAbortedAsEntityIsGroupFileModeStubOnly == 1)
 			return true;
+
+		// the pieces as they were set up when saved
+		if (sGroupElements.Len() > 0)
+		{
+			char pElementsFilename[MAX_PATH];
+			strcpy(pElementsFilename, pAbsFilename);
+			LPSTR pLastSlash = strrchr(pElementsFilename, '\\');
+			if (pLastSlash) pLastSlash[1] = 0; else pElementsFilename[0] = 0;
+			strcat(pElementsFilename, sGroupElements.Get());
+			LoadGroupElements(pElementsFilename);
+		}
 
 		// location to place the entityelements for this group load
 		float fBaseX = 0;

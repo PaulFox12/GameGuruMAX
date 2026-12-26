@@ -13306,7 +13306,7 @@ void mapeditorexecutable_loop(void)
 			static char pSmartObjectName[256];
 			if (bGetNewSmartObjectName == true)
 			{
-				ImGui::SetNextWindowSize(ImVec2(26 * ImGui::GetFontSize(), 11 * ImGui::GetFontSize()), ImGuiCond_Once);
+				ImGui::SetNextWindowSize(ImVec2(26 * ImGui::GetFontSize(), 18 * ImGui::GetFontSize()), ImGuiCond_Once);
 				ImGui::SetNextWindowPosCenter(ImGuiCond_Once);
 				cstr sUniqueWinName = cstr("Enter A Name for your Smart Object##Smart Object Name Window");
 				bool bSmartObjectNameWindow = true; //PE: The window should always be open here.
@@ -13317,19 +13317,46 @@ void mapeditorexecutable_loop(void)
 				ImGui::Text("");
 				ImGui::Text("Type a name for your Smart Object and press ENTER:");
 				if (ImGui::IsRootWindowOrAnyChildFocused() && !ImGui::IsAnyItemActive() && !ImGui::IsMouseClicked(0)) ImGui::SetKeyboardFocusHere(0);
-				if (ImGui::InputText(sUniqueInputName.Get(), pSmartObjectName, 250, ImGuiInputTextFlags_EnterReturnsTrue))
+				static bool bSmartObjectSaveProperties = true;
+				static bool bSmartObjectAskReplace = false;
+				bool bSaveSmartObject = false;
+				if (ImGui::InputText(sUniqueInputName.Get(), pSmartObjectName, 250, ImGuiInputTextFlags_EnterReturnsTrue) && strlen(pSmartObjectName) > 0)
+				{
+					// an existing smart object is only replaced once told to
+					bSmartObjectAskReplace = GroupNameExists(pSmartObjectName);
+					if (bSmartObjectAskReplace == false) bSaveSmartObject = true;
+				}
+				if (bSmartObjectAskReplace == true && GroupNameExists(pSmartObjectName) == false) bSmartObjectAskReplace = false;
+				ImGui::Checkbox("Save Properties", &bSmartObjectSaveProperties);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep each object as it is set up here (behavior and its settings, name, materials, sounds, lights, particles) and the links between them. Unticked, each comes back as its own object file has it");
+				bool bReplaceSmartObject = false;
+				if (bSmartObjectAskReplace == true)
+				{
+					ImGui::TextWrapped("A smart object of this name exists. Replacing it changes its copies in this level now, and in your other levels when they are next opened.");
+					if (ImGui::StyleButton("Replace It", ImVec2(120, 0)))
+					{
+						bSaveSmartObject = true;
+						bReplaceSmartObject = true;
+					}
+				}
+				if (bSaveSmartObject == true)
 				{
 					// save the group
+					bSmartObjectAskReplace = false;
 					char pObjectSavedFilename[MAX_PATH];
 					strcpy(pObjectSavedFilename, pSmartObjectName);
-					if (SaveGroup(current_selected_group, pObjectSavedFilename) == true)
+					if (SaveGroup(current_selected_group, pObjectSavedFilename, bSmartObjectSaveProperties, bReplaceSmartObject) == true)
 					{
 						// success, go to preview to set thumbnail
 						g_LastGroupSaved_s = pObjectSavedFilename;
 
 						//PE: If we already have the original image use that no need for large preview. just goto the folder where it was created.
 						CreateBackBufferCacheNameEx(g_LastGroupSaved_s.Get(), 512, 288, true);
-						if (!FileExist(BackBufferCacheName.Get()))
+						if (bReplaceSmartObject == true)
+						{
+							// one saved over is in the library already, and its copies in the level have just been made again
+						}
+						else if (!FileExist(BackBufferCacheName.Get()))
 						{
 							extern cstr sGotoPreviewWithFile;
 							extern int iGotoPreviewType;

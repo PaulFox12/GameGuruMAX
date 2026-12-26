@@ -1890,7 +1890,134 @@ void AutoHarness_CheckForCommand ( void )
 				add ( "OK: SMARTOBJ_TEST reload bank=%d", entid );
 			}
 		}
-		else add ( "ERROR: SMARTOBJ_TEST state | place <x> <z> <fpe> | ungroup <group> | reload <group>" );
+		else if (_stricmp(sub, "group") == 0)
+		{
+			// group <e> <e> ...: these placements grouped, as the Group Objects button groups a selection
+			extern void CreateNewGroup(int iParentGroupID, bool bSnapshotGroupThumb, cstr GroupName_s, bool bGenerateUndo, int iForceIntoIndex);
+			g.entityrubberbandlist.clear();
+			for (const char* p = rest; *p; )
+			{
+				int e = atoi(p);
+				if (e > 0 && e <= g.entityelementlist && t.entityelement[e].bankindex > 0)
+				{
+					sRubberBandType item;
+					item.e = e;
+					item.x = item.px = t.entityelement[e].x; item.y = item.py = t.entityelement[e].y; item.z = item.pz = t.entityelement[e].z;
+					item.rx = t.entityelement[e].rx; item.ry = t.entityelement[e].ry; item.rz = t.entityelement[e].rz;
+					item.quatmode = t.entityelement[e].quatmode;
+					item.quatx = t.entityelement[e].quatx; item.quaty = t.entityelement[e].quaty; item.quatz = t.entityelement[e].quatz; item.quatw = t.entityelement[e].quatw;
+					item.scalex = t.entityelement[e].scalex; item.scaley = t.entityelement[e].scaley; item.scalez = t.entityelement[e].scalez;
+					item.iGroupID = -1; item.iParentGroupID = -1;
+					g.entityrubberbandlist.push_back(item);
+				}
+				while (*p && *p != ' ') p++;
+				while (*p == ' ') p++;
+			}
+			int pieces = (int)g.entityrubberbandlist.size();
+			int first = pieces > 0 ? g.entityrubberbandlist[0].e : 0;
+			if (pieces > 0) CreateNewGroup(-1, false, "", false, -1);
+			g.entityrubberbandlist.clear();
+			add("%s: SMARTOBJ_TEST group g%d pieces=%d", pieces > 0 ? "OK" : "ERROR", first > 0 ? groupOf(first) : -1, pieces);
+		}
+		else if (_stricmp(sub, "save") == 0)
+		{
+			// save <group> <properties 0|1> <replace 0|1> <name>: the Save Group window's save under entitybank\user
+			extern bool SaveGroup(int iGroupID, LPSTR pObjectSavedFilename, bool bSaveProperties, bool bOverwrite);
+			extern char cTriggerMessage[];
+			int l = -1, props = 1, over = 0;
+			char name[MAX_PATH] = "";
+			sscanf(rest, "%d %d %d %200[^\r\n]", &l, &props, &over, name);
+			if (l < 0 || l >= iMaxGroups || vEntityGroupList[l].size() == 0 || name[0] == 0) add("ERROR: SMARTOBJ_TEST save <group> <properties 0|1> <replace 0|1> <name>");
+			else
+			{
+				current_selected_group = l;
+				bool ok = SaveGroup(l, name, props != 0, over != 0);
+				add("%s: SMARTOBJ_TEST save %s", ok ? "OK" : "REFUSED", name);
+				current_selected_group = -1;
+				g.entityrubberbandlist.clear();
+			}
+		}
+		else if (_stricmp(sub, "set") == 0)
+		{
+			// set <e> name|script|sound|range|color|holes|strength|link <value>: a placement's property (link: linked to that one)
+			extern int GenerateRelationshipUniqueLinkID(void);
+			extern void Wicked_Set_Material_From_grideleprof(void* pVObject, int mode, entityeleproftype* pEleprof);
+			int e = 0;
+			char what[32] = "", value[300] = "";
+			sscanf(rest, "%d %31s %299[^\r\n]", &e, what, value);
+			if (e < 1 || e > g.entityelementlist || t.entityelement[e].bankindex <= 0) add("ERROR: SMARTOBJ_TEST set no placement %d", e);
+			else
+			{
+				entityeleproftype& p = t.entityelement[e].eleprof;
+				if (_stricmp(what, "name") == 0) p.name_s = value;
+				if (_stricmp(what, "script") == 0) p.aimain_s = value;
+				if (_stricmp(what, "sound") == 0) p.soundset_s = value;
+				if (_stricmp(what, "range") == 0) p.light.range = atoi(value);
+				if (_stricmp(what, "strength") == 0) p.strength = atoi(value);
+				if (_stricmp(what, "holes") == 0) t.entityelement[e].iAllowBuletHole = atoi(value);
+				if (_stricmp(what, "color") == 0)
+				{
+					unsigned int c = strtoul(value, NULL, 16);
+					p.bCustomWickedMaterialActive = true;
+					p.bUseFPESettings = false;
+					p.WEMaterial.MaterialActive = true;
+					for (int m = 0; m < MAXMESHMATERIALS; m++) p.WEMaterial.dwBaseColor[m] = c;
+					int obj = t.entityelement[e].obj;
+					if (obj > 0 && obj < g_iObjectListCount && g_ObjectList[obj]) Wicked_Set_Material_From_grideleprof((void*)g_ObjectList[obj], 0, &p);
+				}
+				if (_stricmp(what, "link") == 0)
+				{
+					int e2 = atoi(value);
+					if (e2 > 0 && e2 <= g.entityelementlist && t.entityelement[e2].bankindex > 0)
+					{
+						entityeleproftype& p2 = t.entityelement[e2].eleprof;
+						if (p.iObjectLinkID == 0) p.iObjectLinkID = GenerateRelationshipUniqueLinkID();
+						if (p2.iObjectLinkID == 0) p2.iObjectLinkID = GenerateRelationshipUniqueLinkID();
+						p.iObjectRelationships[0] = p2.iObjectLinkID; p.iObjectRelationshipsType[0] = 4; p.iObjectRelationshipsData[0] = 7;
+						p2.iObjectRelationships[0] = p.iObjectLinkID; p2.iObjectRelationshipsType[0] = 4;
+					}
+				}
+				add("OK: SMARTOBJ_TEST set e%d %s %s", e, what, value);
+			}
+		}
+		else if (_stricmp(sub, "piece") == 0)
+		{
+			// piece <e>: what a placement is set up as, and a checksum of all the level's writer keeps of it but its place, its
+			// link IDs and what is only its own; two placements set up alike have the same
+			extern bool SaveGroupElements(std::vector<sRubberBandType>& list, LPSTR pFilename);
+			int e = atoi(rest);
+			if (e < 1 || e > g.entityelementlist || t.entityelement[e].bankindex <= 0) add("ERROR: SMARTOBJ_TEST piece no placement %d", e);
+			else
+			{
+				entitytype keep = t.entityelement[e];
+				entitytype& el = t.entityelement[e];
+				el.x = el.y = el.z = el.rx = el.ry = el.rz = 0; el.quatmode = 0; el.quatx = el.quaty = el.quatz = el.quatw = 0;
+				el.scalex = el.scaley = el.scalez = 0; el.editorfixed = 0;
+				el.eleprof.newparticle.emitterid = -1;
+				el.eleprof.iObjectLinkID = 0;
+				for (int r = 0; r < 10; r++) el.eleprof.iObjectRelationships[r] = 0;
+				char file[MAX_PATH];
+				GetTempPathA(MAX_PATH - 32, file); // outside the game's folders, which are redirected
+				strcat(file, "smartobj_piece.ele");
+				std::vector<sRubberBandType> one(1);
+				one[0].e = e;
+				bool ok = SaveGroupElements(one, file);
+				el = keep;
+				unsigned int sum = 2166136261u;
+				int bytes = 0;
+				FILE* f = ok ? fopen(file, "rb") : NULL;
+				if (f)
+				{
+					for (int c = fgetc(f); c != EOF; c = fgetc(f)) { sum = (sum ^ (unsigned int)c) * 16777619u; bytes++; }
+					fclose(f);
+					DeleteFileA(file);
+				}
+				entityeleproftype& p = t.entityelement[e].eleprof;
+				add("OK: SMARTOBJ_TEST piece e%d sum=%08x bytes=%d name=%s script=%s sound=%s range=%d color=%x strength=%d holes=%d link=%d rel=%d,%d,%d bank=%s", e, sum, bytes, p.name_s.Get(), p.aimain_s.Get(), p.soundset_s.Get(),
+					(int)p.light.range, (unsigned int)p.WEMaterial.dwBaseColor[0], (int)p.strength, t.entityelement[e].iAllowBuletHole, p.iObjectLinkID, p.iObjectRelationships[0], p.iObjectRelationshipsType[0], p.iObjectRelationshipsData[0], t.entitybank_s[t.entityelement[e].bankindex].Get());
+			}
+		}
+		else add("ERROR: SMARTOBJ_TEST state | place <x> <z> <fpe> | near <x> <z> <r> | ungroup <group> | reload <group> | group <e> <e> ... | save <group> <properties> <replace> <name> | set <e> <what> <value> | piece <e>");
 		#undef add
 	}
 	else if ( _stricmp ( cmd, "UNDO" ) == 0 || _stricmp ( cmd, "REDO" ) == 0 )
