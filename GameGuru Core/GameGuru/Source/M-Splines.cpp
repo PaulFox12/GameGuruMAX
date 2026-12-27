@@ -2954,6 +2954,29 @@ static uint64_t spline_markingshape( const sSpline& s )
 // short of its ends, so a road joined at a T breaks the edge line across its mouth and leaves the centre line. An edge
 // line at a kerbed corner ends where the kerb starts to turn (the Corner Radius from the other carriageway)
 bool g_bSplinePaintUnderPavement = true; // the road's paint runs on under its pavements (SPLINE_PAVEPAINT)
+// the road whose end alone meets road si's end e at a junction, and which end of it: a corner of two ends (-1 none)
+extern int g_iSplineRoundEnds;
+static int spline_cornerend( int si, int e, int* pOtherEnd )
+{
+	const sSpline& s = g_Splines[ si ];
+	if ( !g_iSplineRoundEnds || s.closed || s.nodes.size() < 2 ) return -1;
+	const int junction = ( e ? s.nodes.back() : s.nodes.front() ).junction;
+	int found = -1;
+	for ( size_t sj = 0; sj < g_Splines.size() && junction; sj++ )
+	{
+		const sSpline& o = g_Splines[ sj ];
+		if ( o.kind != SPLINE_KIND_ROAD ) continue;
+		for ( size_t k = 0; k < o.nodes.size(); k++ )
+		{
+			if ( o.nodes[ k ].junction != junction || ( (int)sj == si && k == ( e ? o.nodes.size() - 1 : 0 ) ) ) continue;
+			if ( found >= 0 || (int)sj == si || o.closed || !o.road.carriageway || o.nodes.size() < 2 || ( k != 0 && k != o.nodes.size() - 1 ) ) return -1;
+			found = (int)sj;
+			*pOtherEnd = k ? 1 : 0;
+		}
+	}
+	return found;
+}
+
 static FILE* g_pSplineMarkWhy = nullptr; // SPLINE_MARKDUMP's file while it makes the markings again: each edge line part dropped or dashed, and why
 static void spline_markings( int si, sSplineMarkings& marks )
 {
@@ -3472,6 +3495,58 @@ static void spline_markings( int si, sSplineMarkings& marks )
 			phase[ slot ] += length * std::max( 0.0f, k1 - k0 );
 		}
 	}
+
+	// where an end of it and an earlier road's make a corner, the edge line on the corner's outside carried on round it to
+	// that road's, about the ends as the ground and the kerb are
+	for ( int e = 0; e < 2 && r.markEdges; e++ )
+	{
+		int f = 0;
+		const int sj = spline_cornerend( si, e, &f );
+		if ( sj < 0 || sj > si || !g_Splines[ sj ].road.markEdges ) continue;
+		const sSplineRoad& ro = g_Splines[ sj ].road;
+		std::vector<sSplinePoint> line;
+		spline_sample( g_Splines[ sj ], 100.0f, line );
+		if ( line.size() < 2 ) continue;
+		const sSplinePoint& end = f ? line.back() : line.front();
+		const sSplinePoint& next = f ? line[ line.size() - 2 ] : line[ 1 ];
+		const sRoadSample& at = c[ e ? n - 1 : 0 ];
+		const sRoadSample& before = c[ e ? n - 2 : 1 ];
+		float outX = at.x - before.x, outZ = at.z - before.z, awayX = next.x - end.x, awayZ = next.z - end.z;
+		const float lo = sqrtf( outX * outX + outZ * outZ ), la = sqrtf( awayX * awayX + awayZ * awayZ );
+		if ( lo <= 0 || la <= 0 ) continue;
+		outX /= lo; outZ /= lo; awayX /= la; awayZ /= la;
+		const float turn = acosf( std::min( 1.0f, std::max( -1.0f, outX * awayX + outZ * awayZ ) ) );
+		if ( turn < 0.2f || turn > 2.8f ) continue;
+		const float side = awayZ * outX - awayX * outZ > 0 ? -1.0f : 1.0f; // of the way out, 1 its left
+		float offset, width, dash, gap;
+		const float* colour;
+		if ( !lineAt( e ? n - 2 : 0, slots - 2, offset, width, dash, gap, colour ) ) continue;
+		const float to = ro.width * 0.5f - ro.markEdgeInset - ro.markEdgeWidth * 0.5f;
+		const int steps = std::max( 2, (int)ceilf( turn / 0.0698f ) );
+		float px = 0, pz = 0;
+		for ( int q = 0; q <= steps; q++ )
+		{
+			const float a = turn * q / steps, radius = offset + (to - offset) * q / steps;
+			const float x = at.x + (-outZ * side * cosf( a ) + outX * sinf( a )) * radius, z = at.z + (outX * side * cosf( a ) + outZ * sinf( a )) * radius;
+			if ( q > 0 )
+			{
+				GGTerrain::GGTerrainMarking piece;
+				piece.ax = px; piece.az = pz; piece.bx = x; piece.bz = z;
+				piece.halfWidth = width * 0.5f;
+				piece.dash = piece.gap = 0;
+				piece.phase = 0;
+				piece.r = colour[0]; piece.g = colour[1]; piece.b = colour[2];
+				piece.wear = r.markWear;
+				out.push_back( piece );
+				marks.side.push_back( (side > 0) == (e == 1) ? -1 : 1 );
+				pBounds[0] = std::min( pBounds[0], std::min( px, x ) - width );
+				pBounds[1] = std::min( pBounds[1], std::min( pz, z ) - width );
+				pBounds[2] = std::max( pBounds[2], std::max( px, x ) + width );
+				pBounds[3] = std::max( pBounds[3], std::max( pz, z ) + width );
+			}
+			px = x; pz = z;
+		}
+	}
 }
 
 static uint64_t g_SplineMarkingsApplied = 0, g_SplineMarkingsPending = 0;
@@ -3485,6 +3560,8 @@ void spline_updatemarkings( void )
 	if ( !GGTerrain::GGTerrain_IsReady() ) return;
 	std::vector<uint64_t> signatures( g_Splines.size(), 0 );
 	uint64_t earlier = 0xcbf29ce484222325ULL, total = earlier;
+	std::unordered_map<int, int> meet; // how many roads' nodes each junction has: two ends alone make a corner (spline_cornerend)
+	for ( const sSpline& s : g_Splines ) if ( s.kind == SPLINE_KIND_ROAD ) for ( const sSplineNode& node : s.nodes ) if ( node.junction ) meet[ node.junction ]++;
 	for ( size_t si = 0; si < g_Splines.size(); si++ )
 	{
 		const sSpline& s = g_Splines[ si ];
@@ -3503,6 +3580,8 @@ void spline_updatemarkings( void )
 		for ( const sSplineNode& node : s.nodes ) h = spline_hashmix( h, &node.segMark, sizeof(node.segMark) );
 		h = spline_hashmix( h, &s.bakeCount, sizeof(s.bakeCount) );
 		h = spline_hashmix( h, &s.bakedSignature, sizeof(s.bakedSignature) );
+		const int ends[3] = { s.nodes.empty() ? 0 : meet[ s.nodes.front().junction ], s.nodes.empty() ? 0 : meet[ s.nodes.back().junction ], g_iSplineRoundEnds };
+		h = spline_hashmix( h, ends, sizeof(ends) );
 		signatures[ si ] = h ? h : 1;
 		earlier = spline_hashmix( earlier, &shape, sizeof(shape) );
 		earlier = spline_hashmix( earlier, &s.road.markCentre, SPLINE_MARK_BYTES );
@@ -3587,6 +3666,7 @@ struct sSplinePaveRoad
 	int material = -1; // into the build's materials
 	bool bClosed = false;
 	bool bFreeEnd[2] = { false, false }; // its start and end are open and away from other roads: its pavements stop there
+	bool bRoundEnd[2] = { false, false }; // its start and end meet one other road's end at an angle: its carriageway is round there (a corner of two ends)
 	float period[2] = { 0, 0 }; // a closed road's length along each kerb (a whole number of tiles), else 0
 	std::vector<float> x, z, s, nx, nz;
 	std::vector<float> kerbS[2], kerbH[2];
@@ -3620,7 +3700,7 @@ struct sSplinePaveCorner
 	float r = 0; // the radius its kerb turns on
 	float uFrom = 0, uTo = 0; // each road's length along the walk where its kerb meets the curve
 	float offset = 0; // added to the to road's length along the walk, it carries on from the from road's
-	bool bRound = true; // its kerb turns enough to be rounded (not two roads end to end)
+	bool bRound = true; // its kerb turns enough to be rounded (not two roads end to end, nor the outside of a corner of two ends)
 	float alongside = 0; // how far its roads run side by side (its kerb turning back on itself, a fork's nose), 0 to 1
 };
 
@@ -3848,7 +3928,11 @@ static void spline_pavesegments( const sSplinePaveRoad& pr, const float* pRect, 
 	}
 }
 
-// a point by one road, from the pieces of its centre line given; an open end's carriageway ends square
+// harness SPLINE_ROUNDENDS 0: two road ends meeting at an angle end square as before, the corner between them left out
+int g_iSplineRoundEnds = 1;
+
+// a point by one road, from the pieces of its centre line given; an open end's carriageway ends square, or round where it
+// makes a corner with one other road's end
 static void spline_pavenear( const sSplinePaveRoad& pr, const std::vector<int>& segs, float px, float pz, sSplinePaveNear& out )
 {
 	out = sSplinePaveNear();
@@ -3888,9 +3972,15 @@ static void spline_pavenear( const sSplinePaveRoad& pr, const std::vector<int>& 
 		const float along = bBefore ? -bt * len : (bt - 1.0f) * len;
 		const float across = fabsf( cross ) / len;
 		const float ax = across - pr.halfWidth;
-		if ( pr.bFreeEnd[ bBefore ? 0 : 1 ] && along <= SPLINE_PAVE_STEP * 2.0f ) out.d = ax;
-		else out.d = sqrtf( std::max( ax, 0.0f ) * std::max( ax, 0.0f ) + along * along ) + std::min( std::max( ax, along ), 0.0f );
-		out.lateral = sign * across;
+		// a corner of two ends: both round about the node, as a bend's line is, the two parted down the middle of the corner
+		// (each a hair farther the farther past its end)
+		if ( pr.bRoundEnd[ bBefore ? 0 : 1 ] ) out.d += along * 0.01f;
+		else
+		{
+			if ( pr.bFreeEnd[ bBefore ? 0 : 1 ] && along <= SPLINE_PAVE_STEP * 2.0f ) out.d = ax;
+			else out.d = sqrtf( std::max( ax, 0.0f ) * std::max( ax, 0.0f ) + along * along ) + std::min( std::max( ax, along ), 0.0f );
+			out.lateral = sign * across;
+		}
 	}
 	out.along = pr.s[ bk ] + len * bt;
 	out.k = bk;
@@ -4104,9 +4194,9 @@ static void spline_pavejoins( std::vector<sSplinePaveRoad>& roads, const std::ve
 	const size_t n = roads.size();
 	corners.clear();
 	std::vector<int> pieces;
-	std::vector<char> freeEnds( n * 2, 0 );
+	std::vector<char> freeEnds( n * 2, 0 ), roundEnds( n * 2, 0 );
 	float maxRadius = 0;
-	for ( size_t a = 0; a < n; a++ ) roads[a].bFreeEnd[0] = roads[a].bFreeEnd[1] = false;
+	for ( size_t a = 0; a < n; a++ ) roads[a].bFreeEnd[0] = roads[a].bFreeEnd[1] = roads[a].bRoundEnd[0] = roads[a].bRoundEnd[1] = false;
 	for ( size_t a = 0; a < n; a++ )
 	{
 		const sSplinePaveRoad& ra = roads[a];
@@ -4116,8 +4206,9 @@ static void spline_pavejoins( std::vector<sSplinePaveRoad>& roads, const std::ve
 		{
 			const float ex = e ? ra.x.back() : ra.x.front(), ez = e ? ra.z.back() : ra.z.front();
 			const float rect[4] = { ex, ez, ex, ez };
-			bool bJoined = false;
-			for ( size_t b = 0; b < n && !bJoined; b++ )
+			bool bJoined = false, bThrough = false;
+			int endsMet = 0;
+			for ( size_t b = 0; b < n; b++ )
 			{
 				const sSplinePaveRoad& rb = roads[b];
 				const float reach = rb.halfWidth + SPLINE_UNITS_PER_M * 2.0f;
@@ -4127,12 +4218,28 @@ static void spline_pavejoins( std::vector<sSplinePaveRoad>& roads, const std::ve
 				if ( pieces.empty() ) continue;
 				sSplinePaveNear p;
 				spline_pavenear( rb, pieces, ex, ez, p );
-				if ( p.d <= SPLINE_UNITS_PER_M ) bJoined = true;
+				if ( p.d > SPLINE_UNITS_PER_M ) continue;
+				bJoined = true;
+				// the other road's end at this one, their widths alike, the way turning between them by over 11 degrees
+				int other = -1;
+				for ( int f = 0; f < 2 && !rb.bClosed; f++ )
+				{
+					const float fx = f ? rb.x.back() : rb.x.front(), fz = f ? rb.z.back() : rb.z.front();
+					if ( (fx - ex) * (fx - ex) + (fz - ez) * (fz - ez) <= SPLINE_UNITS_PER_M * SPLINE_UNITS_PER_M ) other = f;
+				}
+				if ( other < 0 ) { bThrough = true; continue; }
+				endsMet++;
+				const size_t la = ra.x.size() - 1, lb = rb.x.size() - 1;
+				const float ax = e ? ra.x[la] - ra.x[la-1] : ra.x[0] - ra.x[1], az = e ? ra.z[la] - ra.z[la-1] : ra.z[0] - ra.z[1];
+				const float bx = other ? rb.x[lb-1] - rb.x[lb] : rb.x[1] - rb.x[0], bz = other ? rb.z[lb-1] - rb.z[lb] : rb.z[1] - rb.z[0];
+				const float lens = sqrtf( (ax * ax + az * az) * (bx * bx + bz * bz) );
+				if ( lens <= 0 || (ax * bx + az * bz) / lens > 0.98f || std::min( ra.halfWidth, rb.halfWidth ) < std::max( ra.halfWidth, rb.halfWidth ) * 0.7f ) bThrough = true;
 			}
 			freeEnds[ a * 2 + e ] = bJoined ? 0 : 1;
+			roundEnds[ a * 2 + e ] = g_iSplineRoundEnds && endsMet == 1 && !bThrough ? 1 : 0;
 		}
 	}
-	for ( size_t a = 0; a < n; a++ ) for ( int e = 0; e < 2; e++ ) roads[a].bFreeEnd[e] = freeEnds[ a * 2 + e ] != 0;
+	for ( size_t a = 0; a < n; a++ ) for ( int e = 0; e < 2; e++ ) { roads[a].bFreeEnd[e] = freeEnds[ a * 2 + e ] != 0; roads[a].bRoundEnd[e] = roundEnds[ a * 2 + e ] != 0; }
 
 	// the turns: each road's kerbs walked by each road it meets, the other road's pieces in cells
 	std::vector<sSplinePaveTurn> turns;
@@ -4257,6 +4364,25 @@ static void spline_pavejoins( std::vector<sSplinePaveRoad>& roads, const std::ve
 		corner.alongside = back * back * (3.0f - 2.0f * back);
 		if ( corner.alongside > 0 ) arc += (spline_pavecurvelength( corner.r, cosf( turn ) ) - arc) * corner.alongside;
 		corner.bRound = turn >= 0.2f;
+		// the outside of a corner of two ends (the kerbs' walk turning towards the road): their round ends are the kerb, its
+		// length each kerb's to its end and the arc between
+		for ( int e = 0; e < 2 && in.tx * out.tz - in.tz * out.tx > 0; e++ )
+		{
+			if ( !rf.bRoundEnd[e] ) continue;
+			const float ex = e ? rf.x.back() : rf.x.front(), ez = e ? rf.z.back() : rf.z.front();
+			for ( int f = 0; f < 2; f++ )
+			{
+				if ( !rt.bRoundEnd[f] ) continue;
+				const float fx = f ? rt.x.back() : rt.x.front(), fz = f ? rt.z.back() : rt.z.front();
+				if ( (fx - ex) * (fx - ex) + (fz - ez) * (fz - ez) > SPLINE_UNITS_PER_M * SPLINE_UNITS_PER_M ) continue;
+				if ( (corner.x - ex) * (corner.x - ex) + (corner.z - ez) * (corner.z - ez) > (rf.halfWidth * 2.0f + corner.r) * (rf.halfWidth * 2.0f + corner.r) ) continue;
+				const float uEnd = SPLINE_PAVE_WALK( in.side ) * (e ? rf.kerbS[ in.side ].back() : rf.kerbS[ in.side ].front());
+				const float uStart = SPLINE_PAVE_WALK( out.side ) * (f ? rt.kerbS[ out.side ].back() : rt.kerbS[ out.side ].front());
+				arc = std::max( 0.0f, uEnd - in.u ) + std::max( 0.0f, out.u - uStart ) + turn * (rf.halfWidth + rt.halfWidth) * 0.5f;
+				corner.bRound = false;
+				corner.alongside = 0;
+			}
+		}
 		corner.offset = corner.uFrom + arc - corner.uTo;
 		const bool bFromPaved = rf.material >= 0 && (rf.sides & (in.side ? SPLINE_PAVE_RIGHT : SPLINE_PAVE_LEFT));
 		const bool bToPaved = rt.material >= 0 && (rt.sides & (out.side ? SPLINE_PAVE_RIGHT : SPLINE_PAVE_LEFT));
@@ -5989,6 +6115,20 @@ static void spline_place( int si )
 		}
 	}
 	auto onAnotherRoad = [&avoid]( float x, float z ) { return spline_oncarriageway( avoid, x, z ); };
+	// and off its own, where a layer beside it reaches across the inside of a sharp bend
+	auto onOwnRoad = [&]( float x, float z, const std::vector<sRoadSample>& line, float halfWidth )
+	{
+		const float within = std::max( 0.0f, halfWidth - 10.0f );
+		for ( size_t j = 1; j < line.size(); j++ )
+		{
+			const float dx = line[ j ].x - line[ j - 1 ].x, dz = line[ j ].z - line[ j - 1 ].z;
+			const float len2 = dx * dx + dz * dz;
+			const float t = len2 > 0 ? std::min( 1.0f, std::max( 0.0f, ((x - line[ j - 1 ].x) * dx + (z - line[ j - 1 ].z) * dz) / len2 ) ) : 0.0f;
+			const float qx = line[ j - 1 ].x + dx * t - x, qz = line[ j - 1 ].z + dz * t - z;
+			if ( qx * qx + qz * qz < within * within ) return true;
+		}
+		return false;
+	};
 	std::vector<sRoadSample> c;
 	std::vector<int> nodeSample;
 	if ( !spline_centreline( s, 50.0f, c, nodeSample ) ) return;
@@ -6037,6 +6177,7 @@ static void spline_place( int si )
 				const float pz = c[ k ].z + (c[ k + 1 ].z - c[ k ].z) * tt + nz * lateral;
 				if ( s.kind == SPLINE_KIND_RIVER && layer.minTurbulence > 0.0f && spline_riverturbulenceat( px, pz ) < layer.minTurbulence ) continue;
 				if ( onAnotherRoad( px, pz ) ) continue;
+				if ( s.kind == SPLINE_KIND_ROAD && fabsf( lateral ) >= edge && onOwnRoad( px, pz, c, edge ) ) continue;
 				float py = 0;
 				if ( !GGTerrain::GGTerrain_GetHeight( px, pz, &py, 1, 1 ) || py != py ) py = spline_groundy( px, pz );
 				if ( s.kind == SPLINE_KIND_ROAD )
@@ -11163,6 +11304,14 @@ bool spline_harness( const char* pCmd, const char* pArg, char* pResult, int resu
 		spline_modified();
 		sprintf_s( pResult, resultSize, "OK: SPLINE_SETFILL %d %s (mode=%d grid=%d angle=%.1f tile=%.2f colour=%s normal=%s surface=%s)", id, key, r.fillMode, r.fillGrid, r.fillAngle, r.fillTileSize,
 			r.fillColour, r.fillNormal[0] ? "yes" : "no", r.fillSurface[0] ? "yes" : "no" );
+		return true;
+	}
+	if ( _stricmp( pCmd, "SPLINE_ROUNDENDS" ) == 0 )
+	{
+		// SPLINE_ROUNDENDS [0|1]: two road ends meeting at an angle make a whole corner (1, the default), or end square as
+		// before (0); takes effect at the next pavement build (SPLINE_PAVEDUMP builds them all)
+		if ( pArg && *pArg ) g_iSplineRoundEnds = atoi( pArg ) ? 1 : 0;
+		sprintf_s( pResult, resultSize, "OK: SPLINE_ROUNDENDS %d", g_iSplineRoundEnds );
 		return true;
 	}
 	if ( _stricmp( pCmd, "SPLINE_FILLGRID" ) == 0 )
