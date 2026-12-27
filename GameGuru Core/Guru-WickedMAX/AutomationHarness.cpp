@@ -1676,6 +1676,25 @@ void AutoHarness_CheckForCommand ( void )
 		_snprintf ( result, resultSize, "OK: SET_CUSTOMMATFIX %d", g_iCustomMaterialFlagFix );
 		result[resultSize - 1] = 0;
 	}
+	else if ( _stricmp ( cmd, "ENTITY_SHIFT" ) == 0 )
+	{
+		// ENTITY_SHIFT <e> <dx> <dy> <dz>: an entity of the level moved in the editor as a drag leaves it (its place and its
+		// object), for the save round trip (x12_save_check.py)
+		int e = 0; float dx = 0, dy = 0, dz = 0;
+		if ( !arg || sscanf ( arg, "%d %f %f %f", &e, &dx, &dy, &dz ) != 4 || e < 1 || e > g.entityelementlist || t.entityelement[e].bankindex <= 0 || t.entityelement[e].obj <= 0 )
+			_snprintf ( result, resultSize, "ERROR: ENTITY_SHIFT <e> <dx> <dy> <dz>" );
+		else
+		{
+			entityeleproftype& p = t.entityelement[e].eleprof;
+			t.entityelement[e].x += dx;
+			t.entityelement[e].y += dy;
+			t.entityelement[e].z += dz;
+			PositionObject ( t.entityelement[e].obj, t.entityelement[e].x, t.entityelement[e].y, t.entityelement[e].z );
+			g.projectmodified = 1;
+			_snprintf ( result, resultSize, "OK: ENTITY_SHIFT %d \"%s\" now at %.3f %.3f %.3f", e, p.name_s.Get(), t.entityelement[e].x, t.entityelement[e].y, t.entityelement[e].z );
+		}
+		result[resultSize - 1] = 0;
+	}
 	else if ( _stricmp ( cmd, "ENTITY_FIND" ) == 0 )
 	{
 		// ENTITY_FIND <static|explodable> <x> <z> <radius>: the nearest live entities (up to 8) with that flag within the radius
