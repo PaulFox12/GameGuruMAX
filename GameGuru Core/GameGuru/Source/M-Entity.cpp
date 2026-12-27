@@ -5441,10 +5441,10 @@ void c_entity_loadelementsdata ( void )
 					}
 					if (t.versionnumberload >= 318)
 					{
-						t.a = c_ReadFloat(1); t.entityelement[t.e].eleprof.WEMaterial.fRenderOrderBias[0] = t.a;
+						t.a_f = c_ReadFloat(1); t.entityelement[t.e].eleprof.WEMaterial.fRenderOrderBias[0] = t.a_f;
 						for (int i = 1; i < MAXMESHMATERIALS; i++)
 						{
-							t.a = c_ReadFloat(1); t.entityelement[t.e].eleprof.WEMaterial.fRenderOrderBias[i] = t.a;
+							t.a_f = c_ReadFloat(1); t.entityelement[t.e].eleprof.WEMaterial.fRenderOrderBias[i] = t.a_f;
 						}
 					}
 					if (t.versionnumberload >= 319)
@@ -5579,11 +5579,23 @@ void c_entity_loadelementsdata ( void )
 					}
 					if (t.versionnumberload >= 329)
 					{
-						t.a = c_ReadLong(1); t.entityelement[t.e].quatmode = t.a;
+						t.a = c_ReadLong(1); t.entityelement[t.e].quatmode = t.a != 0 ? 1 : 0; // written as a float, read as an int: it grew with every save
 						t.a_f = c_ReadFloat(1); t.entityelement[t.e].quatx = t.a_f;
 						t.a_f = c_ReadFloat(1); t.entityelement[t.e].quaty = t.a_f;
 						t.a_f = c_ReadFloat(1); t.entityelement[t.e].quatz = t.a_f;
 						t.a_f = c_ReadFloat(1); t.entityelement[t.e].quatw = t.a_f;
+						if (t.entityelement[t.e].quatmode != 0)
+						{
+							// one turned in the file by a tool keeps its old quaternion, and turning a group in the editor would go by it: made
+							// again from the turn it stands at, unless the two agree (within half a degree)
+							const float x = t.entityelement[t.e].quatx, y = t.entityelement[t.e].quaty, z = t.entityelement[t.e].quatz, w = t.entityelement[t.e].quatw;
+							entity_updatequatfromeuler(t.e);
+							const float fSame = fabsf(x * t.entityelement[t.e].quatx + y * t.entityelement[t.e].quaty + z * t.entityelement[t.e].quatz + w * t.entityelement[t.e].quatw);
+							if (fSame > 0.99999f * sqrtf(x * x + y * y + z * z + w * w) && fSame > 0.5f)
+							{
+								t.entityelement[t.e].quatx = x; t.entityelement[t.e].quaty = y; t.entityelement[t.e].quatz = z; t.entityelement[t.e].quatw = w;
+							}
+						}
 					}
 					if (t.versionnumberload >= 330)
 					{
