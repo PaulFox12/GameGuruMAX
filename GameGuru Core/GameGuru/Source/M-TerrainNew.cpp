@@ -2396,8 +2396,8 @@ void imgui_terrain_loop_v3(void)
 					}
 					if (ImGui::IsItemHovered()) ImGui::SetTooltip("When painting, any grass will change to ensure it blends best. This option is synced with the grass tick tickbox");
 					bool bKeep = spline_paintkeep();
-					if (ImGui::Checkbox("Keep Off Roads and Rivers", &bKeep)) spline_setpaintkeep(bKeep);
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Painting leaves the roads and rivers made with Roads and Rivers as they are.\nTo change the ground under a road, paint over it with this off and press the road's Apply: the road is baked again on top");
+					if (ImGui::Checkbox("Keep Off Roads", &bKeep)) spline_setpaintkeep(bKeep);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Painting leaves the roads made with Roads as they are.\nTo change the ground under a road, paint over it with this off and press the road's Apply: the road is baked again on top");
 				}
 
 				if (current_mode != TOOL_PAINTTEXTURE && top_current_mode != TOOL_PAINTTREE && top_current_mode != TOOL_PAINTBUSH && top_current_mode != TOOL_PAINTGRASS)
@@ -2407,8 +2407,8 @@ void imgui_terrain_loop_v3(void)
 					ImGui::MaxSliderInputFloatPower("##Sculpt Speed", &ggterrain_extra_params.sculpt_speed, 1.0f, 200.0f, 0, 1.0f, 200.0f, 30, 2.0f);
 
 					bool bKeep = spline_sculptkeep();
-					if (ImGui::Checkbox("Keep Off Roads and Rivers##sculptkeep", &bKeep)) spline_setsculptkeep(bKeep);
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sculpting leaves the road surfaces and river beds made with Roads and Rivers as they are.\nTheir shoulders and banks are sculpted, and blend from the road to the new ground when it is next applied");
+					if (ImGui::Checkbox("Keep Off Roads##sculptkeep", &bKeep)) spline_setsculptkeep(bKeep);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sculpting leaves the road surfaces made with Roads as they are.\nTheir shoulders are sculpted, and blend from the road to the new ground when it is next applied");
 					if (GGTerrain::g_bSculptDetailOffered)
 					{
 						ImGui::Checkbox("Fine Detail", &GGTerrain::g_bSculptDetail);
@@ -2512,8 +2512,8 @@ void imgui_terrain_loop_v3(void)
 					if (ImGui::IsItemHovered()) ImGui::SetTooltip("When painting grass, the style will be automatically chosen to blend with the terrain. This option is synced with the paint texture tickbox");
 
 					bool bKeep = spline_grasskeep();
-					if (ImGui::Checkbox("Keep Off Roads and Rivers##grasskeep", &bKeep)) spline_setgrasskeep(bKeep);
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Painting leaves the Clear Grass margins of the roads and rivers made with Roads and Rivers clear.\nThe grass painted there is kept: lower a road's Clear Grass and it grows up to the new margin");
+					if (ImGui::Checkbox("Keep Off Roads##grasskeep", &bKeep)) spline_setgrasskeep(bKeep);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Painting leaves the Clear Grass margins of the roads made with Roads clear.\nThe grass painted there is kept: lower a road's Clear Grass and it grows up to the new margin");
 
 					extern void ControlAdvancedSetting(int&, const char*, bool* = nullptr);
 					ControlAdvancedSetting(pref.iEnableAdvancedGrass, "Advanced Grass Settings");
@@ -2526,8 +2526,8 @@ void imgui_terrain_loop_v3(void)
 					ImGui::SliderInt("##TreeDensity", &ggtrees_global_params.paint_density, 0, 100);
 
 					bool bKeep = spline_treekeep();
-					if (ImGui::Checkbox("Keep Off Roads and Rivers##treekeep", &bKeep)) spline_settreekeep(bKeep);
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Painting leaves the Clear Trees margins of the roads and rivers made with Roads and Rivers clear.\nA tree painted there is hidden, and shows again if the road's Clear Trees is lowered past it");
+					if (ImGui::Checkbox("Keep Off Roads##treekeep", &bKeep)) spline_settreekeep(bKeep);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Painting leaves the Clear Trees margins of the roads made with Roads clear.\nA tree painted there is hidden, and shows again if the road's Clear Trees is lowered past it");
 
 					ImGui::TextCenter("Tree Height");
 					ImGui::PushItemWidth(-10);

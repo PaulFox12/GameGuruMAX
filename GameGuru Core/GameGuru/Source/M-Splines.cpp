@@ -85,6 +85,7 @@ extern int sTerrainSelectionID[32];
 #define SPLINE_KIND_NONE 0
 #define SPLINE_KIND_ROAD 1
 #define SPLINE_KIND_RIVER 2
+#define SPLINE_OFFER_RIVERS 0 // 0: a new spline can't be made a river (none are needed for now); a level's own still loads, bakes, draws and saves
 #define SPLINE_KIND_FILL 3 // a point that paves the block round it: the roads' pavements carried on over it (Fill Block)
 
 // a fill's own paving (a Fill Block's, or a Paved Area's inside)
@@ -7576,7 +7577,7 @@ static void spline_rowlayers( sSpline& s, float w )
 		spline_row( "Side" );
 		ImGui::Combo( "##layerside", &layer.side, sides, 5 );
 		spline_rowmetres( layer.side == SPLINE_SIDE_CENTRE ? "Across" : "From the Edge", "##layeroffset", &layer.offset, -20.0f, 40.0f );
-		if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", layer.side == SPLINE_SIDE_CENTRE ? "How far right of the centre (left if less than 0)" : "How far out from the road's or the river bed's edge (in if less than 0)" );
+		if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", layer.side == SPLINE_SIDE_CENTRE ? "How far right of the centre (left if less than 0)" : "How far out from the road's edge (in if less than 0)" );
 		const char* faces[] = { "Mirrored per Side", "Along", "Random" };
 		spline_row( "Facing" );
 		ImGui::Combo( "##layerfacing", &layer.facing, faces, 3 );
@@ -8038,7 +8039,7 @@ static const char* g_pSplineBuiltInPresets =
 	"bankfoam = 0.05\n";
 
 static const char* g_pSplinePresetFileHeader =
-	"; Roads and Rivers presets of your own (Terrain Tools, Roads and Rivers, Preset). Save as Preset writes this file, and it\n"
+	"; Road presets of your own (Terrain Tools, Roads, Preset). Save as Preset writes this file, and it\n"
 	"; can be edited by hand too (comments are not kept). One here with a built-in preset's name replaces it for you.\n"
 	"; [road: Name] or [river: Name] starts a preset. Lengths are in metres, grades and scales in percent.\n"
 	"; Textures: candidates in order, the first the level's paint palette has: matN (a stock texture, terraintextures\\matN),\n"
@@ -9450,7 +9451,7 @@ void spline_imgui_panel( float w )
 	// closes it, so that tool's brush works again
 	if ( bForceKey2 ) ImGui::SetNextItemOpen( false, ImGuiCond_Always );
 	else if ( g_iSplineHarnessOpen ) ImGui::SetNextItemOpen( g_iSplineHarnessOpen == 1, ImGuiCond_Always );
-	const bool bSectionOpen = ImGui::StyleCollapsingHeader( "Roads and Rivers", 0 );
+	const bool bSectionOpen = ImGui::StyleCollapsingHeader( "Roads", 0 );
 	if ( g_iSplineHarnessOpen == 1 && bSectionOpen && !g_Splines.empty() ) g_bSplineEditMode = true;
 	g_iSplineHarnessOpen = 0;
 	if ( !bSectionOpen ) g_bSplineEditMode = false;
@@ -9780,7 +9781,7 @@ void spline_imgui_panel( float w )
 			// entities placed along it
 			sSpline& s = g_Splines[ g_iSplineSelected ];
 			const bool bDesignOpen = ImGui::TreeNodeEx( "Design##splinedesign", ImGuiTreeNodeFlags_DefaultOpen );
-			if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Its shape, what it is (a road or a river) and how it is baked into the terrain" );
+			if ( ImGui::IsItemHovered() ) ImGui::SetTooltip( "%s", "Its shape, what it is (a road, a paved area) and how it is baked into the terrain" );
 			if ( bDesignOpen )
 			{
 				spline_rowcolumns();
@@ -9820,10 +9821,21 @@ void spline_imgui_panel( float w )
 					spline_modified();
 				}
 				const char* kinds[] = { "Line only", "Road", "River", "Fill Block", "Paved Area" };
+				const bool bOfferRiver = SPLINE_OFFER_RIVERS || s.kind == SPLINE_KIND_RIVER;
 				spline_row( "Type" );
 				const bool bPavedArea = s.kind == SPLINE_KIND_ROAD && s.road.paveFill && !s.road.carriageway;
 				int kind = bPavedArea ? 4 : s.kind;
-				if ( ImGui::Combo( "##splinekind", &kind, kinds, 5 ) )
+				bool bKindPicked = false;
+				if ( ImGui::BeginCombo( "##splinekind", kinds[ kind ] ) )
+				{
+					for ( int k = 0; k < 5; k++ )
+					{
+						if ( k == SPLINE_KIND_RIVER && !bOfferRiver ) continue;
+						if ( ImGui::Selectable( kinds[k], k == kind ) && k != kind ) { kind = k; bKindPicked = true; }
+					}
+					ImGui::EndCombo();
+				}
+				if ( bKindPicked )
 				{
 					// a Paved Area is a closed road with no carriageway and its inside paved
 					s.kind = kind == 4 ? SPLINE_KIND_ROAD : kind;
